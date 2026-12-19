@@ -325,7 +325,7 @@ async function loadAll() {
     let pppoeTotal = 0;
     try {
         const secretPromises = ROUTERS.map(r =>
-            fetch(`/api/mikrotik/pppoe-count/${r.id}`)
+            fetch(`/mikrotik/api/pppoe-count/${r.id}`)
                 .then(res => res.json())
                 .catch(() => ({ success: false, count: 0 }))
         );
