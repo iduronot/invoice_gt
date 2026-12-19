@@ -2646,7 +2646,7 @@ SESSION_SECRET=${Math.random().toString(36).substring(2, 15)}
   console.log('[CRON IP-Monitor] Aktif — cek setiap menit (interval per target)');
 
   // Export CSV - Customers
-  app.get('/export/customers', requireAuth, async (req, res) => {
+  app.get('/export/customers', adminOnly, async (req, res) => {
     try {
       const [customers] = await pool.query(
         `SELECT c.id, c.name, c.phone, c.address, p.name as package_name, p.price as package_price,
@@ -2666,7 +2666,7 @@ SESSION_SECRET=${Math.random().toString(36).substring(2, 15)}
   });
 
   // Export CSV - Invoices
-  app.get('/export/invoices', requireAuth, async (req, res) => {
+  app.get('/export/invoices', adminOnly, async (req, res) => {
     try {
       const [invoices] = await pool.query(
         `SELECT i.id, c.name as customer_name, c.pppoe_username, i.amount, i.status, i.due_date, i.paid_at, i.created_at
@@ -2817,7 +2817,7 @@ SESSION_SECRET=${Math.random().toString(36).substring(2, 15)}
   });
 
   // Import Customers CSV
-  app.post('/import/customers', requireAuth, async (req, res) => {
+  app.post('/import/customers', adminOnly, async (req, res) => {
     try {
       const csv = req.body.csv_data || '';
       const lines = csv.split('\n').filter(l => l.trim());
@@ -2841,8 +2841,8 @@ SESSION_SECRET=${Math.random().toString(36).substring(2, 15)}
     }
   });
 
-  // Github Auto-Updater Endpoint (secured with auth)
-  app.post('/api/system/update', requireAuth, async (req, res) => {
+  // Github Auto-Updater Endpoint (secured with adminOnly)
+  app.post('/api/system/update', adminOnly, async (req, res) => {
     const simpleGit = require('simple-git');
     const git = simpleGit(__dirname);
     try {
@@ -2896,7 +2896,7 @@ SESSION_SECRET=${Math.random().toString(36).substring(2, 15)}
     return typeof ip === 'string' && /^(\d{1,3}\.){3}\d{1,3}$/.test(ip) && ip.split('.').every(n => parseInt(n) <= 255);
   }
 
-  app.post('/api/network/ping', requireAuth, (req, res) => {
+  app.post('/api/network/ping', requireRole('technician'), (req, res) => {
     const { ip } = req.body;
     if (!validateIP(ip)) return res.json({ success: false, output: 'IP tidak valid' });
     const cmd = IS_WIN ? `ping -n 4 ${ip}` : `ping -c 4 -W 2 ${ip}`;
@@ -2905,7 +2905,7 @@ SESSION_SECRET=${Math.random().toString(36).substring(2, 15)}
     });
   });
 
-  app.post('/api/network/traceroute', requireAuth, (req, res) => {
+  app.post('/api/network/traceroute', requireRole('technician'), (req, res) => {
     const { ip } = req.body;
     if (!validateIP(ip)) return res.json({ success: false, output: 'IP tidak valid' });
     const cmd = IS_WIN ? `tracert -h 20 -w 1000 ${ip}` : `traceroute -m 20 -w 2 ${ip}`;
@@ -2927,10 +2927,10 @@ const server = app.listen(PORT, () => {
   // Start Telegram Bot polling (untuk perintah teknisi: /cek /status /lemah dll)
   // FIX (audit 2026-09): bisa dimatikan via TG_BOT=0 di .env — mencegah konflik
   // getUpdates saat lebih dari 1 instance memakai token bot yang sama.
-  if (process.env.TG_BOT !== '0') {
+  if (isInstalled && process.env.TG_BOT !== '0') {
     const { startTelegramBot } = require('./helpers/telegram-bot');
     startTelegramBot(pool).catch(err => console.error('[TG-BOT] Start error:', err));
-  } else {
+  } else if (isInstalled) {
     console.log('[TG-BOT] Dinonaktifkan via TG_BOT=0 di .env');
   }
 });

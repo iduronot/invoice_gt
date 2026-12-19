@@ -208,7 +208,7 @@
                         <th>Aksi</th>
                     </tr>
                 </thead>
-                <tbody>
+                <tbody id="expensesTableBody">
                 <% if (expenses && expenses.length > 0) { %>
                     <% expenses.forEach((e, idx) => { %>
                     <tr>
@@ -263,30 +263,13 @@
                 </tbody>
             </table>
 
-            <% if (pagination.totalPages > 1) { %>
-            <%
-                const buildUrl = (p) => {
-                    const q = new URLSearchParams();
-                    if (search)     q.set('search', search);
-                    if (catFilter)  q.set('category', catFilter);
-                    if (monthFilter)q.set('month', monthFilter);
-                    q.set('year', yearFilter);
-                    q.set('page', p);
-                    return '/expenses?' + q.toString();
-                };
-            %>
-            <div class="pagination">
-                <div class="page-info">
-                    Menampilkan <b><%= ((pagination.page-1)*pagination.perPage)+1 %>–<%= Math.min(pagination.page*pagination.perPage, pagination.total) %></b>
-                    dari <b><%= pagination.total %></b> pengeluaran
-                </div>
-                <div class="page-btns" style="display:flex; gap:6px;">
-                    <a href="<%= buildUrl(pagination.page-1) %>" style="<%= pagination.page<=1 ? 'opacity:.4;pointer-events:none;' : '' %> padding:6px 14px; border-radius:8px; border:1px solid var(--border); background:var(--sub-bg); color:var(--muted); text-decoration:none; font-size:13px;">← Prev</a>
-                    <span style="padding:6px 14px; border-radius:8px; border:1px solid var(--primary); background:var(--primary); color:white; font-size:13px;"><%= pagination.page %> / <%= pagination.totalPages %></span>
-                    <a href="<%= buildUrl(pagination.page+1) %>" style="<%= pagination.page>=pagination.totalPages ? 'opacity:.4;pointer-events:none;' : '' %> padding:6px 14px; border-radius:8px; border:1px solid var(--border); background:var(--sub-bg); color:var(--muted); text-decoration:none; font-size:13px;">Next →</a>
-                </div>
+            <!-- Auto-Load Pagination -->
+            <div id="expensesAutoLoadSentinel" style="padding:18px;text-align:center;display:flex;flex-direction:column;align-items:center;gap:10px;border-top:1px solid var(--border);">
+                <div id="expensesAutoLoadStatus" style="color:var(--muted);font-size:13px;"></div>
+                <button type="button" id="expensesAutoLoadBtn" style="display:none;padding:8px 18px;border-radius:10px;border:1px solid var(--border);background:var(--sub-bg);color:var(--text);font-size:13px;cursor:pointer;">
+                    Muat Lebih Banyak
+                </button>
             </div>
-            <% } %>
         </div>
     </div>
 </main>
@@ -633,6 +616,44 @@ function showToast(msg, type) {
     t.classList.add('show');
     setTimeout(() => t.classList.remove('show'), 3500);
 }
+</script>
+<script src="/js/auto-load.js"></script>
+<script>
+(function() {
+    const params = {
+        search:   <%- JSON.stringify(search || '') %>,
+        category: <%- JSON.stringify(catFilter || '') %>,
+        month:    <%- JSON.stringify(monthFilter || '') %>,
+        year:     <%- JSON.stringify(yearFilter || '') %>
+    };
+    initAutoLoad({
+        sentinel: '#expensesAutoLoadSentinel',
+        tbody: '#expensesTableBody',
+        statusEl: '#expensesAutoLoadStatus',
+        buttonEl: '#expensesAutoLoadBtn',
+        page: <%= pagination.page %>,
+        totalPages: <%= pagination.totalPages %>,
+        total: <%= pagination.total %>,
+        fetchPage: async (nextPage) => {
+            const qs = new URLSearchParams({ ...params, page: String(nextPage) });
+            const res = await fetch('/expenses/api/list?' + qs.toString());
+            return res.json();
+        },
+        renderRow: (e, idx) => {
+            const esc = window.escapeHtml;
+            const dt = e.date ? new Date(String(e.date).slice(0,10) + 'T00:00:00').toLocaleDateString('id-ID', { day: 'numeric', month: 'short', year: 'numeric' }) : '-';
+            const amt = 'Rp ' + Number(e.amount || 0).toLocaleString('id-ID');
+            return `<tr data-autoload-row="1">
+                <td style="color:var(--muted);font-size:11px;">${idx + 1}</td>
+                <td style="white-space:nowrap;">${esc(dt)}</td>
+                <td><span style="display:inline-flex;align-items:center;gap:6px;">${esc(e.category_icon || '')} ${esc(e.category_name || '-')}</span></td>
+                <td><div style="font-weight:600">${esc(e.description || '-')}</div>${e.notes ? `<div style="font-size:11px;color:var(--muted)">${esc(e.notes)}</div>` : ''}</td>
+                <td style="font-weight:700;color:#EF4444;white-space:nowrap;">${esc(amt)}</td>
+                <td><span style="color:var(--muted);font-size:12px;">-</span></td>
+            </tr>`;
+        }
+    });
+})();
 </script>
 </body>
 </html>

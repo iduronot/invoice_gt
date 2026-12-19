@@ -210,7 +210,7 @@
                                 <th><%= t.action || 'Aksi' %></th>
                             </tr>
                         </thead>
-                        <tbody>
+                        <tbody id="oltOnuTableBody">
                         <% if (onus.length > 0) { %>
                             <% onus.forEach(o => { %>
                             <tr>
@@ -282,60 +282,13 @@
                     </table>
                 </div>
 
-                <!-- Pagination -->
-                <% if (pagination.totalPages > 1 || pagination.total > 0) { %>
-                <div class="pagination">
-                    <div class="pagination-info">
-                        Menampilkan <b><%= ((pagination.page-1)*pagination.perPage)+1 %>–<%= Math.min(pagination.page*pagination.perPage, pagination.total) %></b>
-                        dari <b><%= pagination.total %></b> ONU
-                        <% if (search || oltFilter || statusFilter) { %>(hasil filter)<% } %>
-                    </div>
-                    <div class="pagination-btns">
-                        <%
-                            const buildUrl = (p) => {
-                                const q = new URLSearchParams();
-                                if (search) q.set('search', search);
-                                if (oltFilter) q.set('olt_id', oltFilter);
-                                if (statusFilter) q.set('status', statusFilter);
-                                q.set('page', p);
-                                return '/olt?' + q.toString();
-                            };
-                            const cur  = pagination.page;
-                            const last = pagination.totalPages;
-
-                            // Prev
-                        %>
-                        <a href="<%= buildUrl(cur-1) %>" class="page-btn <%= cur <= 1 ? 'disabled' : '' %>">
-                            <i class="fas fa-chevron-left"></i>
-                        </a>
-
-                        <%
-                            // Tampilkan maks 5 nomor halaman di sekitar halaman aktif
-                            let startPage = Math.max(1, cur - 2);
-                            let endPage   = Math.min(last, startPage + 4);
-                            if (endPage - startPage < 4) startPage = Math.max(1, endPage - 4);
-                        %>
-
-                        <% if (startPage > 1) { %>
-                            <a href="<%= buildUrl(1) %>" class="page-btn">1</a>
-                            <% if (startPage > 2) { %><span style="color:var(--muted);padding:0 4px;">…</span><% } %>
-                        <% } %>
-
-                        <% for (let p = startPage; p <= endPage; p++) { %>
-                            <a href="<%= buildUrl(p) %>" class="page-btn <%= p === cur ? 'active' : '' %>"><%= p %></a>
-                        <% } %>
-
-                        <% if (endPage < last) { %>
-                            <% if (endPage < last - 1) { %><span style="color:var(--muted);padding:0 4px;">…</span><% } %>
-                            <a href="<%= buildUrl(last) %>" class="page-btn"><%= last %></a>
-                        <% } %>
-
-                        <a href="<%= buildUrl(cur+1) %>" class="page-btn <%= cur >= last ? 'disabled' : '' %>">
-                            <i class="fas fa-chevron-right"></i>
-                        </a>
-                    </div>
+                <!-- Auto-Load Pagination -->
+                <div id="oltAutoLoadSentinel" style="padding:18px;text-align:center;display:flex;flex-direction:column;align-items:center;gap:10px;">
+                    <div id="oltAutoLoadStatus" style="color:var(--muted);font-size:13px;"></div>
+                    <button type="button" id="oltAutoLoadBtn" class="page-btn" style="display:none;padding:8px 18px;width:auto;cursor:pointer;">
+                        Muat Lebih Banyak
+                    </button>
                 </div>
-                <% } %>
 
             </div><!-- end tab-mon -->
 
@@ -1010,6 +963,60 @@ function showToast(msg, type = 'info') {
     clearTimeout(t._timer);
     t._timer = setTimeout(() => t.style.display = 'none', 4000);
 }
+</script>
+<script src="/js/auto-load.js"></script>
+<script>
+(function() {
+    const _oltSearch = <%- JSON.stringify(search || '') %>;
+    const _oltId     = <%- JSON.stringify(oltFilter || '') %>;
+    const _oltStatus = <%- JSON.stringify(statusFilter || '') %>;
+    const _oltPage   = <%= pagination.page %>;
+    const _oltPages  = <%= pagination.totalPages %>;
+    const _oltTotal  = <%= pagination.total %>;
+
+    initAutoLoad({
+        sentinel: '#oltAutoLoadSentinel',
+        tbody: '#oltOnuTableBody',
+        statusEl: '#oltAutoLoadStatus',
+        buttonEl: '#oltAutoLoadBtn',
+        page: _oltPage,
+        totalPages: _oltPages,
+        total: _oltTotal,
+        fetchPage: async (nextPage) => {
+            const qs = new URLSearchParams({ page: String(nextPage), search: _oltSearch, olt_id: _oltId, status: _oltStatus });
+            const res = await fetch('/olt/api/list?' + qs.toString());
+            return res.json();
+        },
+        renderRow: (o) => {
+            const esc = window.escapeHtml;
+            const tx = parseFloat(o.tx_power);
+            const rx = parseFloat(o.rx_power);
+            const txCls = isNaN(tx) || tx === 0 ? 'sig-none' : 'sig-good';
+            const rxCls = isNaN(rx) || rx === 0 ? 'sig-none' : (rx < -27 ? 'sig-bad' : (rx < -25 ? 'sig-warn' : 'sig-good'));
+            const snMac = [
+                (o.sn && o.sn !== 'Unknown' && String(o.sn).trim()) ? `<div>${esc(String(o.sn).trim())}</div>` : '',
+                (o.mac && String(o.mac).trim()) ? `<div>${esc(String(o.mac).trim())}</div>` : ''
+            ].join('') || '<span style="color:var(--muted);">-</span>';
+            let updated = '-';
+            try { if (o.last_updated) updated = new Date(o.last_updated).toLocaleString('id-ID', { dateStyle: 'short', timeStyle: 'short' }); } catch {}
+            const safeNameAttr = String(o.name || '').replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+            return `<tr data-autoload-row="1">
+                <td><span class="olt-brand-tag">${esc(o.olt_brand || 'HIOSO')}</span><div style="font-size:11px;color:var(--muted);margin-top:3px;">${esc(o.olt_name)}</div></td>
+                <td style="font-weight:600;max-width:200px;">${esc(o.name)}</td>
+                <td><code>${esc(o.onu_index)}</code></td>
+                <td style="font-family:monospace;font-size:11px;color:var(--muted);">${snMac}</td>
+                <td><span class="sig-badge ${txCls}">${(isNaN(tx) || tx === 0) ? '-' : esc(o.tx_power) + ' dBm'}</span></td>
+                <td><span class="sig-badge ${rxCls}">${(isNaN(rx) || rx === 0) ? '-' : esc(o.rx_power) + ' dBm'}</span></td>
+                <td><span class="status-badge ${o.status === 'Up' ? 'status-up' : 'status-down'}"><i class="fas ${o.status === 'Up' ? 'fa-circle-check' : 'fa-circle-xmark'}"></i> ${o.status === 'Up' ? 'Online' : 'Offline'}</span></td>
+                <td style="font-size:11px;color:var(--muted);white-space:nowrap;">${esc(updated)}</td>
+                <td><div style="display:flex;gap:6px;">
+                    <button class="btn-action" title="Config VLAN" onclick="openOnuConfig('${esc(o.olt_id)}','${esc(o.onu_index)}','${safeNameAttr}')"><i class="fas fa-network-wired"></i></button>
+                    <button class="btn-action danger" title="Reboot ONU" onclick="rebootOnu(${Number(o.olt_id)},'${esc(o.onu_index)}')"><i class="fas fa-power-off"></i></button>
+                </div></td>
+            </tr>`;
+        }
+    });
+})();
 </script>
 </body>
 </html>

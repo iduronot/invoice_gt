@@ -1,8 +1,21 @@
 const express = require('express');
 const router = express.Router();
+const multer = require('multer');
+const XLSX = require('xlsx');
+const path = require('path');
 const mikrotik = require('../helpers/mikrotik');
 const { notifyIsolation, notifyPaymentReceived, notifyTechnicianNewCustomer } = require('../helpers/notification');
 let pool;
+
+const excelUpload = multer({
+    storage: multer.memoryStorage(),
+    limits: { fileSize: 10 * 1024 * 1024 },
+    fileFilter: (req, file, cb) => {
+        const ext = path.extname(file.originalname || '').toLowerCase();
+        if (['.xlsx', '.xls', '.csv'].includes(ext)) return cb(null, true);
+        cb(new Error('Format file harus .xlsx, .xls, atau .csv'));
+    }
+});
 
 router.setPool = (dbPool) => { pool = dbPool; };
 
@@ -64,6 +77,262 @@ router.get('/', async (req, res) => {
         console.error(err);
         res.status(500).send("Database error: " + err.message);
     }
+});
+
+// GET /customers/api/list — Auto-load paging endpoint
+router.get('/api/list', async (req, res) => {
+    try {
+        const page = Math.max(1, parseInt(req.query.page, 10) || 1);
+        const perPage = Math.min(100, Math.max(10, parseInt(req.query.perPage, 10) || 20));
+        const offset = (page - 1) * perPage;
+        const search = req.query.search || '';
+        const filter = req.query.filter || 'all';
+
+        const conditions = [];
+        const params = [];
+
+        if (filter === 'active')        conditions.push("c.status = 'active'");
+        else if (filter === 'isolated') conditions.push("c.status = 'isolated'");
+        else if (filter === 'inactive') conditions.push("c.status = 'inactive'");
+        else if (filter === 'unpaid') {
+            const m = new Date().getMonth() + 1;
+            const y = new Date().getFullYear();
+            conditions.push(`c.status = 'active' AND NOT EXISTS (SELECT 1 FROM invoices i WHERE i.customer_id = c.id AND MONTH(i.due_date) = ${m} AND YEAR(i.due_date) = ${y} AND i.status = 'paid')`);
+        }
+        if (search) {
+            conditions.push("(c.name LIKE ? OR c.phone LIKE ? OR c.pppoe_username LIKE ?)");
+            params.push(`%${search}%`, `%${search}%`, `%${search}%`);
+        }
+
+        const whereClause = conditions.length ? 'WHERE ' + conditions.join(' AND ') : '';
+
+        const [rows] = await pool.query(
+            `SELECT c.*, p.name as package_name, p.price as package_price, r.name as router_name
+             FROM customers c
+             LEFT JOIN packages p ON c.package_id = p.id
+             LEFT JOIN routers r ON c.router_id = r.id
+             ${whereClause} ORDER BY c.created_at DESC LIMIT ? OFFSET ?`,
+            [...params, perPage, offset]
+        );
+        const [[{ total }]] = await pool.query(`SELECT COUNT(*) as total FROM customers c ${whereClause}`, params);
+
+        res.json({
+            success: true,
+            rows,
+            page,
+            perPage,
+            total,
+            totalPages: Math.max(1, Math.ceil(total / perPage))
+        });
+    } catch (err) {
+        res.status(500).json({ success: false, message: err.message });
+    }
+});
+
+// GET /customers/template-excel — Download template Excel untuk import pelanggan
+router.get('/template-excel', async (req, res) => {
+    try {
+        const [packages] = await pool.query('SELECT id, name, price, speed_limit FROM packages ORDER BY name ASC');
+        const [routers]  = await pool.query('SELECT id, name FROM routers ORDER BY name ASC');
+
+        const samplePkg = packages.length ? packages[0].name : 'Paket 10 Mbps';
+        const sampleRtr = routers.length ? routers[0].name : 'Router Utama';
+
+        const templateRows = [
+            {
+                nama: 'Budi Santoso',
+                telepon: '081234567890',
+                email: 'budi@example.com',
+                nik: '3301010101900001',
+                alamat: 'Jl. Merdeka No. 10, RT 01/02',
+                paket: samplePkg,
+                router: sampleRtr,
+                pppoe_username: 'budi_pppoe',
+                pppoe_password: '123456',
+                metode_tagihan: 'fixed',
+                tgl_isolir: 20,
+                status: 'active',
+                lat: '-7.123456',
+                lng: '111.123456'
+            }
+        ];
+
+        const wb = XLSX.utils.book_new();
+
+        const wsTemplate = XLSX.utils.json_to_sheet(templateRows);
+        wsTemplate['!cols'] = [
+            { wch: 24 }, // nama
+            { wch: 16 }, // telepon
+            { wch: 22 }, // email
+            { wch: 20 }, // nik
+            { wch: 30 }, // alamat
+            { wch: 22 }, // paket
+            { wch: 20 }, // router
+            { wch: 20 }, // pppoe_username
+            { wch: 16 }, // pppoe_password
+            { wch: 16 }, // metode_tagihan
+            { wch: 12 }, // tgl_isolir
+            { wch: 12 }, // status
+            { wch: 14 }, // lat
+            { wch: 14 }  // lng
+        ];
+        XLSX.utils.book_append_sheet(wb, wsTemplate, 'Template Pelanggan');
+
+        const pkgRows = packages.map(p => ({
+            ID: p.id,
+            'Nama Paket': p.name,
+            Harga: p.price || 0,
+            'Speed Limit': p.speed_limit || ''
+        }));
+        const wsPkg = XLSX.utils.json_to_sheet(pkgRows.length ? pkgRows : [{ ID: '', 'Nama Paket': '(Belum ada paket)', Harga: 0, 'Speed Limit': '' }]);
+        wsPkg['!cols'] = [{ wch: 8 }, { wch: 28 }, { wch: 15 }, { wch: 18 }];
+        XLSX.utils.book_append_sheet(wb, wsPkg, 'Referensi Paket');
+
+        const rtrRows = routers.map(r => ({ ID: r.id, 'Nama Router': r.name }));
+        const wsRtr = XLSX.utils.json_to_sheet(rtrRows.length ? rtrRows : [{ ID: '', 'Nama Router': '(Belum ada router)' }]);
+        wsRtr['!cols'] = [{ wch: 8 }, { wch: 28 }];
+        XLSX.utils.book_append_sheet(wb, wsRtr, 'Referensi Router');
+
+        const buffer = XLSX.write(wb, { type: 'buffer', bookType: 'xlsx' });
+        res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+        res.setHeader('Content-Disposition', 'attachment; filename="template-import-pelanggan.xlsx"');
+        res.send(buffer);
+    } catch (e) {
+        console.error('[TEMPLATE-EXCEL]', e);
+        res.status(500).send('Gagal membuat template Excel: ' + e.message);
+    }
+});
+
+// POST /customers/import-excel — Import data pelanggan dari file Excel/CSV
+router.post('/import-excel', (req, res) => {
+    excelUpload.single('file')(req, res, async (uploadErr) => {
+        if (uploadErr) {
+            return res.status(400).json({ success: false, message: uploadErr.message });
+        }
+        if (!req.file) {
+            return res.status(400).json({ success: false, message: 'Pilih file Excel (.xlsx / .xls / .csv) terlebih dahulu' });
+        }
+
+        const duplicateMode = req.body.duplicate_mode === 'update' ? 'update' : 'skip';
+
+        try {
+            const wb = XLSX.read(req.file.buffer, { type: 'buffer' });
+            if (!wb.SheetNames || !wb.SheetNames.length) {
+                return res.status(400).json({ success: false, message: 'File Excel kosong' });
+            }
+
+            const ws = wb.Sheets[wb.SheetNames[0]];
+            const rawRows = XLSX.utils.sheet_to_json(ws, { defval: '' });
+            if (!rawRows.length) {
+                return res.status(400).json({ success: false, message: 'Tidak ada baris data pada sheet pertama' });
+            }
+
+            const [packages] = await pool.query('SELECT id, name FROM packages');
+            const [routers]  = await pool.query('SELECT id, name FROM routers');
+
+            const pkgByName = new Map(packages.map(p => [String(p.name || '').trim().toLowerCase(), p.id]));
+            const pkgById   = new Map(packages.map(p => [String(p.id), p.id]));
+            const rtrByName = new Map(routers.map(r => [String(r.name || '').trim().toLowerCase(), r.id]));
+            const rtrById   = new Map(routers.map(r => [String(r.id), r.id]));
+
+            const normKey = (k) => String(k || '').trim().toLowerCase().replace(/[\s_-]+/g, '');
+            const pick = (row, aliases) => {
+                for (const a of aliases) {
+                    if (row[a] !== undefined && row[a] !== null && String(row[a]).trim() !== '') {
+                        return String(row[a]).trim();
+                    }
+                }
+                return '';
+            };
+
+            let imported = 0, updated = 0, skipped = 0;
+            const errors = [];
+
+            for (let i = 0; i < rawRows.length; i++) {
+                const rowNum = i + 2; // row 1 is header
+                const normRow = {};
+                for (const [k, v] of Object.entries(rawRows[i])) {
+                    normRow[normKey(k)] = v;
+                }
+
+                const name = pick(normRow, ['nama', 'name', 'namapelanggan', 'customername']);
+                if (!name) {
+                    skipped++;
+                    continue;
+                }
+
+                const phone          = pick(normRow, ['telepon', 'telp', 'phone', 'nohp', 'hp', 'wa', 'whatsapp']);
+                const email          = pick(normRow, ['email']) || null;
+                const nik            = pick(normRow, ['nik', 'ktp']) || null;
+                const address        = pick(normRow, ['alamat', 'address']);
+                const pkgRaw         = pick(normRow, ['paket', 'package', 'packageid', 'namapaket', 'idpaket']);
+                const rtrRaw         = pick(normRow, ['router', 'routerid', 'namarouter', 'idrouter']);
+                const pppoeUsername  = pick(normRow, ['pppoeusername', 'pppoe', 'usernamepppoe', 'secret']);
+                const pppoePassword  = pick(normRow, ['pppoepassword', 'passwordpppoe', 'password']) || '123456';
+                const methodRaw      = pick(normRow, ['metodetagihan', 'metode', 'billingmethod']).toLowerCase();
+                const billingMethod  = methodRaw === 'rolling' ? 'rolling' : 'fixed';
+                const isolDateNum    = parseInt(pick(normRow, ['tglisolir', 'tanggalisolir', 'isolationdate']), 10);
+                const isolationDate  = (!isNaN(isolDateNum) && isolDateNum >= 1 && isolDateNum <= 31) ? isolDateNum : 20;
+                const statusRaw      = pick(normRow, ['status']).toLowerCase();
+                const status         = ['active', 'isolated', 'inactive'].includes(statusRaw) ? statusRaw : 'active';
+                const lat            = pick(normRow, ['lat', 'latitude']) || null;
+                const lng            = pick(normRow, ['lng', 'lon', 'longitude']) || null;
+
+                let packageId = null;
+                if (pkgRaw) {
+                    packageId = pkgById.get(pkgRaw) || pkgByName.get(pkgRaw.toLowerCase()) || null;
+                }
+                let routerId = null;
+                if (rtrRaw) {
+                    routerId = rtrById.get(rtrRaw) || rtrByName.get(rtrRaw.toLowerCase()) || null;
+                }
+
+                try {
+                    let existingId = null;
+                    if (pppoeUsername) {
+                        const [exist] = await pool.query('SELECT id FROM customers WHERE pppoe_username = ? LIMIT 1', [pppoeUsername]);
+                        if (exist.length) existingId = exist[0].id;
+                    }
+
+                    if (existingId) {
+                        if (duplicateMode === 'update') {
+                            await pool.query(
+                                `UPDATE customers
+                                 SET name=?, phone=?, email=?, nik=?, address=?, package_id=COALESCE(?, package_id),
+                                     router_id=COALESCE(?, router_id), pppoe_password=?, billing_method=?,
+                                     isolation_date=?, status=?, lat=COALESCE(?, lat), lng=COALESCE(?, lng), updated_at=NOW()
+                                 WHERE id=?`,
+                                [name, phone, email, nik, address, packageId, routerId, pppoePassword, billingMethod, isolationDate, status, lat, lng, existingId]
+                            );
+                            updated++;
+                        } else {
+                            skipped++;
+                        }
+                    } else {
+                        await pool.query(
+                            `INSERT INTO customers
+                             (name, phone, email, nik, address, package_id, router_id, pppoe_username, pppoe_password, billing_method, isolation_date, status, lat, lng)
+                             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+                            [name, phone, email, nik, address, packageId, routerId, pppoeUsername || null, pppoePassword, billingMethod, isolationDate, status, lat, lng]
+                        );
+                        imported++;
+                    }
+                } catch (rowErr) {
+                    skipped++;
+                    if (errors.length < 20) errors.push(`Baris ${rowNum} (${name}): ${rowErr.message}`);
+                }
+            }
+
+            res.json({
+                success: true,
+                message: `Import selesai: ${imported} ditambahkan, ${updated} diperbarui, ${skipped} dilewati.`,
+                summary: { total: rawRows.length, imported, updated, skipped, errors }
+            });
+        } catch (e) {
+            console.error('[IMPORT-EXCEL]', e);
+            res.status(500).json({ success: false, message: 'Gagal membaca file Excel: ' + e.message });
+        }
+    });
 });
 
 // POST - Create customer

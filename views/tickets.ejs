@@ -148,7 +148,7 @@
                     <th>Prioritas</th><th>Status</th><th>Teknisi</th>
                     <th>Dibuat</th><th>Umur</th><th>Komentar</th><th>Aksi</th>
                 </tr></thead>
-                <tbody>
+                <tbody id="ticketsTableBody">
                 <% if(tickets.length>0){ %>
                 <% tickets.forEach(t => {
                     const ageH = t.age_hours || 0;
@@ -216,20 +216,13 @@
                 <% } %>
                 </tbody>
             </table>
-            <!-- Pagination -->
-            <% if(pagination.totalPages>1){ %>
-            <div style="display:flex;justify-content:space-between;align-items:center;padding:14px 18px;border-top:1px solid var(--border);flex-wrap:wrap;gap:10px;">
-                <div style="font-size:13px;color:var(--muted);">
-                    Total <b style="color:var(--text);"><%= pagination.total %></b> tiket
-                </div>
-                <div style="display:flex;gap:6px;">
-                    <% for(let p=1;p<=pagination.totalPages;p++){ %>
-                    <a href="?page=<%= p %>&status=<%= statusFilter %>&priority=<%= priorityFilter %>&category=<%= catFilter %>&search=<%= search %>"
-                       style="width:34px;height:34px;border-radius:8px;border:1px solid <%=p===pagination.page?'var(--primary)':'var(--border)'%>;background:<%=p===pagination.page?'var(--primary)':'var(--sub-bg)'%>;color:<%=p===pagination.page?'white':'var(--muted)'%>;text-decoration:none;display:inline-flex;align-items:center;justify-content:center;font-size:13px;"><%= p %></a>
-                    <% } %>
-                </div>
+            <!-- Auto-Load Pagination -->
+            <div id="ticketsAutoLoadSentinel" style="padding:18px;text-align:center;display:flex;flex-direction:column;align-items:center;gap:10px;border-top:1px solid var(--border);">
+                <div id="ticketsAutoLoadStatus" style="color:var(--muted);font-size:13px;"></div>
+                <button type="button" id="ticketsAutoLoadBtn" style="display:none;padding:8px 18px;border-radius:10px;border:1px solid var(--border);background:var(--sub-bg);color:var(--text);font-size:13px;cursor:pointer;">
+                    Muat Lebih Banyak
+                </button>
             </div>
-            <% } %>
         </div>
     </div>
 </main>
@@ -566,6 +559,45 @@ function showToast(msg, type) {
     t.classList.add('show'); clearTimeout(t._t);
     t._t = setTimeout(()=>t.classList.remove('show'),3000);
 }
+</script>
+<script src="/js/auto-load.js"></script>
+<script>
+(function() {
+    const params = {
+        status:   <%- JSON.stringify(statusFilter || 'all') %>,
+        priority: <%- JSON.stringify(priorityFilter || '') %>,
+        category: <%- JSON.stringify(catFilter || '') %>,
+        tech:     <%- JSON.stringify(techFilter || '') %>,
+        search:   <%- JSON.stringify(search || '') %>
+    };
+    initAutoLoad({
+        sentinel: '#ticketsAutoLoadSentinel',
+        tbody: '#ticketsTableBody',
+        statusEl: '#ticketsAutoLoadStatus',
+        buttonEl: '#ticketsAutoLoadBtn',
+        page: <%= pagination.page %>,
+        totalPages: <%= pagination.totalPages %>,
+        total: <%= pagination.total %>,
+        fetchPage: async (nextPage) => {
+            const qs = new URLSearchParams({ ...params, page: String(nextPage) });
+            const res = await fetch('/tickets/api/list?' + qs.toString());
+            return res.json();
+        },
+        renderRow: (t) => {
+            const esc = window.escapeHtml;
+            const created = t.created_at ? new Date(t.created_at).toLocaleDateString('id-ID', { day: 'numeric', month: 'short' }) : '-';
+            return `<tr data-autoload-row="1" onclick="window.location='/tickets/${Number(t.id)}'" style="cursor:pointer;">
+                <td style="font-size:12px;color:var(--muted);">#${Number(t.id)}</td>
+                <td><div style="font-weight:600">${esc(t.title)}</div><div style="font-size:11px;color:var(--muted)">${esc(t.category || '-')}</div></td>
+                <td>${esc(t.customer_name || '-')}</td>
+                <td><span class="badge">${esc(t.priority || 'normal')}</span></td>
+                <td><span class="badge">${esc(t.status || 'open')}</span></td>
+                <td style="font-size:12px;">${esc(t.technician_names || '-')}</td>
+                <td style="font-size:12px;color:var(--muted);">${esc(created)}</td>
+            </tr>`;
+        }
+    });
+})();
 </script>
 </body>
 </html>

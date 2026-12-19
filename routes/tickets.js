@@ -89,6 +89,69 @@ router.get('/', async (req, res) => {
     } catch(err) { console.error(err); res.status(500).send("Error: "+err.message); }
 });
 
+// ── GET /tickets/api/list — Auto-load paging endpoint ──
+router.get('/api/list', async (req, res) => {
+    try {
+        const isTechnician   = req.session.role === 'technician';
+        const statusFilter   = req.query.status   || 'all';
+        const priorityFilter = req.query.priority || '';
+        const catFilter      = req.query.category || '';
+        const techFilter     = req.query.tech     || '';
+        const search         = req.query.search   || '';
+        const page           = Math.max(1, parseInt(req.query.page, 10) || 1);
+        const perPage        = Math.min(100, Math.max(10, parseInt(req.query.perPage, 10) || 20));
+        const offset         = (page - 1) * perPage;
+
+        const conds = [], params = [];
+        if (statusFilter !== 'all') { conds.push('t.status=?'); params.push(statusFilter); }
+        if (priorityFilter) { conds.push('t.priority=?'); params.push(priorityFilter); }
+        if (catFilter)      { conds.push('t.category=?'); params.push(catFilter); }
+        if (isTechnician) {
+            conds.push(`(t.technician_id=? OR EXISTS (
+                SELECT 1 FROM ticket_technicians tt WHERE tt.ticket_id=t.id AND tt.technician_id=?
+            ))`);
+            params.push(req.session.userId, req.session.userId);
+        } else if (techFilter) {
+            conds.push('t.technician_id=?'); params.push(techFilter);
+        }
+        if (search) { conds.push('(t.title LIKE ? OR c.name LIKE ? OR t.description LIKE ?)'); params.push(`%${search}%`,`%${search}%`,`%${search}%`); }
+        const where = conds.length ? 'WHERE ' + conds.join(' AND ') : '';
+
+        const [rows] = await pool.query(`
+            SELECT t.*,
+                   c.name as customer_name, c.phone as customer_phone,
+                   u.username as technician_name,
+                   (SELECT COUNT(*) FROM ticket_comments tc WHERE tc.ticket_id=t.id) as comment_count,
+                   TIMESTAMPDIFF(HOUR, t.created_at, IFNULL(t.resolved_at, NOW())) as age_hours,
+                   COALESCE(
+                       (SELECT GROUP_CONCAT(us.username ORDER BY us.username SEPARATOR ',')
+                        FROM ticket_technicians tt JOIN users us ON us.id=tt.technician_id
+                        WHERE tt.ticket_id=t.id),
+                       u.username
+                   ) as technician_names
+            FROM trouble_tickets t
+            LEFT JOIN customers c ON c.id=t.customer_id
+            LEFT JOIN users u ON u.id=t.technician_id
+            ${where}
+            ORDER BY FIELD(t.priority,'critical','high','normal','low'), t.created_at DESC
+            LIMIT ? OFFSET ?`, [...params, perPage, offset]);
+
+        const [[{ total }]] = await pool.query(
+            `SELECT COUNT(*) as total FROM trouble_tickets t LEFT JOIN customers c ON c.id=t.customer_id ${where}`, params);
+
+        res.json({
+            success: true,
+            rows,
+            page,
+            perPage,
+            total,
+            totalPages: Math.max(1, Math.ceil(total / perPage))
+        });
+    } catch (err) {
+        res.status(500).json({ success: false, message: err.message });
+    }
+});
+
 // ── GET /tickets/:id — detail tiket ──
 router.get('/:id', async (req, res) => {
     try {

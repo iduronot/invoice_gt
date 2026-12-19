@@ -485,6 +485,12 @@
                     </tbody>
                 </table>
             </div>
+            <div id="acsAutoLoadSentinel" style="padding:18px;text-align:center;display:flex;flex-direction:column;align-items:center;gap:10px;">
+                <div id="acsAutoLoadStatus" style="color:var(--muted);font-size:13px;"></div>
+                <button type="button" id="acsAutoLoadBtn" style="display:none;padding:8px 18px;border-radius:10px;border:1px solid var(--border);background:rgba(255,255,255,.08);color:var(--text);font-size:13px;cursor:pointer;">
+                    Muat Lebih Banyak
+                </button>
+            </div>
         </div>
 
     </div>
@@ -797,6 +803,57 @@ function showToast(msg, type) {
     background: var(--muted);
 }
 </style>
+<script src="/js/auto-load.js"></script>
+<script>
+(function() {
+    const _acsSearch = <%- JSON.stringify(typeof search !== 'undefined' ? search : '') %>;
+    const _acsStatus = <%- JSON.stringify(typeof status !== 'undefined' ? status : '') %>;
+    const _acsVParams = <%- JSON.stringify(vParams || []) %>;
+    const _acsPage   = <%= (typeof pagination !== 'undefined' && pagination.page) ? pagination.page : 1 %>;
+    const _acsPages  = <%= (typeof pagination !== 'undefined' && pagination.totalPages) ? pagination.totalPages : 1 %>;
+    const _acsTotal  = <%= (typeof pagination !== 'undefined' && pagination.total) ? pagination.total : (devices ? devices.length : 0) %>;
+
+    initAutoLoad({
+        sentinel: '#acsAutoLoadSentinel',
+        tbody: '#acsTable',
+        statusEl: '#acsAutoLoadStatus',
+        buttonEl: '#acsAutoLoadBtn',
+        page: _acsPage,
+        totalPages: _acsPages,
+        total: _acsTotal,
+        fetchPage: async (nextPage) => {
+            const qs = new URLSearchParams({ page: String(nextPage), search: _acsSearch, status: _acsStatus });
+            const res = await fetch('/acs/api/list?' + qs.toString());
+            return res.json();
+        },
+        renderRow: (d) => {
+            const esc = window.escapeHtml;
+            const vparamCells = _acsVParams.map(p =>
+                `<td><span style="font-family:monospace;font-weight:600;color:var(--primary)">${esc((d.vparams && d.vparams[p]) || '-')}</span></td>`
+            ).join('');
+            const informTime = d.last_inform ? new Date(d.last_inform).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' }) : '-';
+            const informDate = d.last_inform ? new Date(d.last_inform).toLocaleDateString('id-ID') : 'Never';
+            const badge = d.isOnline
+                ? '<span class="badge-status badge-online"><span class="status-dot pulse-success" style="background:#10B981"></span>Online</span>'
+                : '<span class="badge-status badge-offline"><span class="status-dot" style="background:#EF4444"></span>Offline</span>';
+            return `<tr data-autoload-row="1">
+                <td><div style="display:flex;flex-direction:column;gap:4px"><span class="sn-code">${esc(d.sn)}</span><span style="font-weight:700;font-size:13px">${esc(d.product_class || d.manufacturer)}</span><span style="font-size:11px;color:var(--muted)">${esc(d.manufacturer)}</span></div></td>
+                <td><div class="pppoe-badge"><i class="fas fa-user-circle" style="margin-right:6px;color:var(--muted)"></i>${esc(d.pppoe_user)}</div></td>
+                <td><div style="display:flex;flex-direction:column;gap:2px"><span style="font-family:monospace;font-weight:600">${esc(d.ip_address)}</span><span style="font-size:11px;color:var(--muted)">WAN IP</span></div></td>
+                ${vparamCells}
+                <td><div style="display:flex;flex-direction:column;gap:2px"><span style="font-size:13px;font-weight:500">${esc(informTime)}</span><span style="font-size:11px;color:var(--muted)">${esc(informDate)}</span></div></td>
+                <td>${badge}</td>
+                <td><div class="action-group">
+                    <button class="btn-icon refresh" onclick="refreshDevice('${esc(d.id)}')"><i class="fas fa-sync-alt"></i><span class="tooltip">Ambil Data</span></button>
+                    <button class="btn-icon wifi" onclick="openWifiModal(this)" data-id="${esc(d.id)}" data-sn="${esc(d.sn || d.id)}"><i class="fas fa-wifi"></i><span class="tooltip">Ganti WiFi</span></button>
+                    <button class="btn-icon reboot" onclick="rebootDevice('${esc(d.id)}')"><i class="fas fa-power-off"></i><span class="tooltip">Reboot</span></button>
+                    <button class="btn-icon reset" onclick="factoryReset('${esc(d.id)}')"><i class="fas fa-undo"></i><span class="tooltip">Reset Pabrik</span></button>
+                </div></td>
+            </tr>`;
+        }
+    });
+})();
+</script>
 </body>
 </html>
 

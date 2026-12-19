@@ -102,6 +102,59 @@ router.get('/', async (req, res) => {
     }
 });
 
+// GET /billing/api/list — Auto-load paging endpoint
+router.get('/api/list', async (req, res) => {
+    try {
+        const page = Math.max(1, parseInt(req.query.page, 10) || 1);
+        const perPage = Math.min(100, Math.max(10, parseInt(req.query.perPage, 10) || 25));
+        const offset = (page - 1) * perPage;
+        const search = req.query.search || '';
+        const statusFilter = req.query.status || 'all';
+        const proofFilter = req.query.proof || '';
+        const dateFrom = req.query.dateFrom || '';
+        const dateTo = req.query.dateTo || '';
+        const safeField = ['created_at', 'due_date', 'paid_at'].includes(req.query.dateField) ? req.query.dateField : 'created_at';
+
+        const conditions = [];
+        const params = [];
+        if (statusFilter === 'overdue') {
+            conditions.push("i.status = 'unpaid'");
+            conditions.push("i.due_date < CURDATE()");
+        } else if (statusFilter !== 'all') {
+            conditions.push('i.status = ?');
+            params.push(statusFilter);
+        }
+        if (proofFilter === 'has_proof') conditions.push('i.proof_image IS NOT NULL AND i.proof_image != ""');
+        if (search) { conditions.push('(c.name LIKE ? OR c.pppoe_username LIKE ?)'); params.push(`%${search}%`, `%${search}%`); }
+        if (dateFrom) { conditions.push(`DATE(i.${safeField}) >= ?`); params.push(dateFrom); }
+        if (dateTo)   { conditions.push(`DATE(i.${safeField}) <= ?`); params.push(dateTo); }
+
+        const whereClause = conditions.length ? 'WHERE ' + conditions.join(' AND ') : '';
+        const [rows] = await pool.query(
+            `SELECT i.*, c.name as customer_name, c.phone as customer_phone, c.pppoe_username, c.status as customer_status, p.name as package_name
+             FROM invoices i
+             LEFT JOIN customers c ON i.customer_id = c.id
+             LEFT JOIN packages p ON i.package_id = p.id
+             ${whereClause} ORDER BY i.created_at DESC LIMIT ? OFFSET ?`,
+            [...params, perPage, offset]
+        );
+        const [[{ total }]] = await pool.query(
+            `SELECT COUNT(*) as total FROM invoices i LEFT JOIN customers c ON i.customer_id = c.id ${whereClause}`,
+            params
+        );
+        res.json({
+            success: true,
+            rows,
+            page,
+            perPage,
+            total,
+            totalPages: Math.max(1, Math.ceil(total / perPage))
+        });
+    } catch (err) {
+        res.status(500).json({ success: false, message: err.message });
+    }
+});
+
 // POST - Create invoice manually + send WA
 router.post('/api/create', async (req, res) => {
     const { customer_id, amount, due_date, description } = req.body;

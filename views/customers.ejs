@@ -176,13 +176,19 @@
                 <div class="content">
                     <div class="page-header" style="margin-bottom:25px">
                         <h1 class="page-title"><%= t.customer_list %></h1>
-                        <div style="display:flex;gap:25px;flex-wrap:wrap;align-items:center">
+                        <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center">
                             <button class="btn btn-primary" onclick="openModal('add')">
                                 <svg width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.5"
                                     viewBox="0 0 24 24">
                                     <path d="M12 4v16m8-8H4" />
                                 </svg> <%= t.add_customer %>
                             </button>
+                            <button type="button" class="btn" onclick="openImportExcelModal()"
+                                style="background:rgba(59,130,246,.15);color:#60A5FA;border:1px solid rgba(59,130,246,.3)">📤
+                                Import Excel</button>
+                            <a href="/customers/template-excel" class="btn"
+                                style="background:rgba(245,158,11,.15);color:#F59E0B;border:1px solid rgba(245,158,11,.3)">📄
+                                Template Excel</a>
                             <a href="/export/customers" class="btn"
                                 style="background:rgba(16,185,129,.15);color:var(--success);border:1px solid rgba(16,185,129,.3)">📥
                                 <%= t.export_csv %></a>
@@ -241,7 +247,7 @@
                                     <th><%= t.actions %></th>
                                 </tr>
                             </thead>
-                            <tbody>
+                            <tbody id="customersTableBody">
                                 <% if (customers && customers.length> 0) { %>
                                     <% customers.forEach(c=> { %>
                                         <tr>
@@ -367,22 +373,12 @@
                                                 <% } %>
                             </tbody>
                         </table>
-                        <% if (pagination.totalPages> 1) { %>
-                            <div class="pagination">
-                                <% if(pagination.page> 1) { %><a
-                                        href="/customers?page=<%= pagination.page-1 %>&filter=<%= filter %><%= search?'&search='+search:'' %>"
-                                        class="btn" style="background:rgba(255,255,255,.08);color:var(--text)">←
-                                        <%= t.prev %></a>
-                                    <% } %>
-                                        <span style="color:var(--muted);font-size:14px">Hal <%= pagination.page %> / <%=
-                                                     pagination.totalPages %> (Total: <%= pagination.total %>)</span>
-                                        <% if(pagination.page < pagination.totalPages) { %><a
-                                                href="/customers?page=<%= pagination.page+1 %>&filter=<%= filter %><%= search?'&search='+search:'' %>"
-                                                class="btn"
-                                                style="background:rgba(255,255,255,.08);color:var(--text)"><%= t.next %> →</a>
-                                            <% } %>
-                            </div>
-                        <% } %>
+                        <div id="customersAutoLoadSentinel" style="padding:18px;text-align:center;display:flex;flex-direction:column;align-items:center;gap:10px;">
+                            <div id="customersAutoLoadStatus" style="color:var(--muted);font-size:13px;"></div>
+                            <button type="button" id="customersAutoLoadBtn" class="btn" style="display:none;background:rgba(255,255,255,.08);color:var(--text);border:1px solid var(--border);padding:8px 18px;border-radius:10px;font-size:13px;">
+                                Muat Lebih Banyak
+                            </button>
+                        </div>
                     </div>
                 </div>
         </main>
@@ -798,6 +794,182 @@ async function reactivateCustomer(btn) {
     </div>
 </div>
 
+<!-- Modal Import Excel Pelanggan -->
+<div id="modalImportExcel" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.6);backdrop-filter:blur(4px);z-index:9999;align-items:center;justify-content:center;padding:16px;">
+    <div style="background:var(--modal-bg);border:1px solid var(--border);border-radius:20px;padding:28px 30px;max-width:520px;width:100%;box-shadow:0 20px 60px rgba(0,0,0,.45);max-height:90vh;overflow-y:auto;">
+        <div class="modal-header" style="margin-bottom:16px;">
+            <h2 class="modal-title">📤 Import Pelanggan dari Excel</h2>
+            <button type="button" class="close-btn" onclick="closeImportExcelModal()">&times;</button>
+        </div>
+
+        <div style="background:rgba(59,130,246,.08);border:1px solid rgba(59,130,246,.22);border-radius:12px;padding:14px 16px;margin-bottom:18px;font-size:13px;line-height:1.6;">
+            <div style="font-weight:600;margin-bottom:6px;color:#60A5FA;">Panduan Singkat:</div>
+            <ol style="margin:0 0 10px 18px;padding:0;color:var(--text);">
+                <li>Download template Excel terlebih dahulu.</li>
+                <li>Isi data pada sheet <strong>Template Pelanggan</strong> (kolom <code>nama</code> wajib).</li>
+                <li>Gunakan nama atau ID dari sheet <strong>Referensi Paket</strong> &amp; <strong>Referensi Router</strong>.</li>
+                <li>Upload kembali file <code>.xlsx</code>, <code>.xls</code>, atau <code>.csv</code> (maks. 10 MB).</li>
+            </ol>
+            <a href="/customers/template-excel" class="btn"
+                style="display:inline-flex;align-items:center;gap:6px;padding:7px 14px;font-size:12px;background:rgba(245,158,11,.15);color:#F59E0B;border:1px solid rgba(245,158,11,.35);border-radius:8px;text-decoration:none;">
+                📄 Download Template Excel (.xlsx)
+            </a>
+        </div>
+
+        <form id="formImportExcel" onsubmit="submitImportExcel(event)">
+            <div class="form-group">
+                <label style="font-weight:600;color:var(--text);">Pilih File Excel / CSV</label>
+                <input type="file" id="importExcelFile" name="file" accept=".xlsx,.xls,.csv" class="form-control" required>
+            </div>
+
+            <div class="form-group">
+                <label style="font-weight:600;color:var(--text);">Jika PPPoE Username Sudah Ada</label>
+                <select id="importDuplicateMode" name="duplicate_mode" class="form-control">
+                    <option value="skip">Lewati (jangan ubah data lama)</option>
+                    <option value="update">Perbarui data pelanggan yang sudah ada</option>
+                </select>
+            </div>
+
+            <div id="importExcelResult" style="display:none;margin:14px 0;padding:12px 14px;border-radius:10px;font-size:13px;line-height:1.5;"></div>
+
+            <div style="display:flex;gap:10px;justify-content:flex-end;margin-top:20px;">
+                <button type="button" onclick="closeImportExcelModal()"
+                    style="padding:10px 20px;border-radius:10px;border:1px solid var(--border);background:transparent;color:var(--text);font-size:13px;font-weight:600;cursor:pointer;">
+                    Tutup
+                </button>
+                <button type="submit" id="btnSubmitImportExcel" class="btn btn-primary"
+                    style="padding:10px 20px;border-radius:10px;font-size:13px;font-weight:600;">
+                    📤 Mulai Import
+                </button>
+            </div>
+        </form>
+    </div>
+</div>
+
+<script>
+// ── Import Excel Pelanggan ──
+let _importHadSuccess = false;
+function openImportExcelModal() {
+    _importHadSuccess = false;
+    document.getElementById('formImportExcel').reset();
+    const resBox = document.getElementById('importExcelResult');
+    resBox.style.display = 'none';
+    resBox.innerHTML = '';
+    const btn = document.getElementById('btnSubmitImportExcel');
+    btn.disabled = false;
+    btn.textContent = '📤 Mulai Import';
+    document.getElementById('modalImportExcel').style.display = 'flex';
+}
+function closeImportExcelModal() {
+    document.getElementById('modalImportExcel').style.display = 'none';
+    if (_importHadSuccess) location.reload();
+}
+async function submitImportExcel(e) {
+    e.preventDefault();
+    const fileInput = document.getElementById('importExcelFile');
+    if (!fileInput.files || !fileInput.files.length) {
+        showToast('Pilih file Excel terlebih dahulu', 'error');
+        return;
+    }
+
+    const btn = document.getElementById('btnSubmitImportExcel');
+    const resBox = document.getElementById('importExcelResult');
+    btn.disabled = true;
+    btn.textContent = '⏳ Memproses...';
+    resBox.style.display = 'none';
+
+    const formData = new FormData();
+    formData.append('file', fileInput.files[0]);
+    formData.append('duplicate_mode', document.getElementById('importDuplicateMode').value);
+
+    try {
+        const res = await fetch('/customers/import-excel', { method: 'POST', body: formData });
+        const data = await res.json();
+        resBox.style.display = 'block';
+
+        if (data.success) {
+            const s = data.summary || {};
+            _importHadSuccess = (s.imported > 0 || s.updated > 0);
+            resBox.style.background = 'rgba(16,185,129,.12)';
+            resBox.style.border = '1px solid rgba(16,185,129,.35)';
+            resBox.style.color = 'var(--text)';
+            let html = `<div style="font-weight:700;color:#10B981;margin-bottom:4px;">✅ ${data.message}</div>`;
+            html += `<div style="font-size:12px;color:var(--muted);">Total baris: ${s.total || 0} &bull; Ditambahkan: <b>${s.imported || 0}</b> &bull; Diperbarui: <b>${s.updated || 0}</b> &bull; Dilewati: <b>${s.skipped || 0}</b></div>`;
+            if (s.errors && s.errors.length) {
+                html += `<ul style="margin:8px 0 0 18px;padding:0;font-size:12px;color:#F87171;">${s.errors.map(err => `<li>${String(err).replace(/</g,'&lt;')}</li>`).join('')}</ul>`;
+            }
+            resBox.innerHTML = html;
+            showToast(data.message, 'success');
+        } else {
+            resBox.style.background = 'rgba(239,68,68,.12)';
+            resBox.style.border = '1px solid rgba(239,68,68,.35)';
+            resBox.style.color = '#F87171';
+            resBox.textContent = '❌ ' + (data.message || 'Gagal mengimport file');
+            showToast(data.message || 'Gagal mengimport file', 'error');
+        }
+    } catch (err) {
+        resBox.style.display = 'block';
+        resBox.style.background = 'rgba(239,68,68,.12)';
+        resBox.style.border = '1px solid rgba(239,68,68,.35)';
+        resBox.style.color = '#F87171';
+        resBox.textContent = '❌ Terjadi kesalahan: ' + err.message;
+        showToast('Terjadi kesalahan saat upload', 'error');
+    } finally {
+        btn.disabled = false;
+        btn.textContent = '📤 Mulai Import';
+    }
+}
+</script>
+
+<script src="/js/auto-load.js"></script>
+<script>
+(function() {
+    const _custFilter = <%- JSON.stringify(filter || 'all') %>;
+    const _custSearch = <%- JSON.stringify(search || '') %>;
+    const _custPage   = <%= pagination.page %>;
+    const _custPages  = <%= pagination.totalPages %>;
+    const _custTotal  = <%= pagination.total %>;
+
+    initAutoLoad({
+        sentinel: '#customersAutoLoadSentinel',
+        tbody: '#customersTableBody',
+        statusEl: '#customersAutoLoadStatus',
+        buttonEl: '#customersAutoLoadBtn',
+        page: _custPage,
+        totalPages: _custPages,
+        total: _custTotal,
+        fetchPage: async (nextPage) => {
+            const qs = new URLSearchParams({ page: String(nextPage), filter: _custFilter, search: _custSearch });
+            const res = await fetch('/customers/api/list?' + qs.toString());
+            return res.json();
+        },
+        renderRow: (c) => {
+            const esc = window.escapeHtml;
+            const statusHtml = c.status === 'active'
+                ? '<span class="badge badge-active">Aktif</span>'
+                : c.status === 'isolated'
+                    ? '<span class="badge badge-isolated">Isolir</span>'
+                    : '<span class="badge" style="background:rgba(100,116,139,.15);color:#94A3B8;border:1px solid rgba(100,116,139,.3);">⛔ Non-Aktif</span>';
+            const encoded = esc(JSON.stringify(c));
+            const actionHtml = c.status === 'inactive'
+                ? `<button onclick="reactivateCustomer(this)" data-id="${c.id}" data-name="${esc(c.name)}" style="display:inline-flex;align-items:center;gap:5px;padding:6px 12px;border-radius:9px;background:rgba(16,185,129,.12);color:#10B981;border:1px solid rgba(16,185,129,.3);font-size:12px;font-weight:600;cursor:pointer;white-space:nowrap;">✅ Aktifkan Kembali</button>
+                   <button onclick='editCustomer(${encoded})' style="display:inline-flex;align-items:center;gap:5px;padding:6px 12px;border-radius:9px;background:rgba(59,130,246,.12);color:#60A5FA;border:1px solid rgba(59,130,246,.3);font-size:12px;font-weight:600;cursor:pointer;white-space:nowrap;">✏️ Edit</button>`
+                : `<button onclick='editCustomer(${encoded})' style="display:inline-flex;align-items:center;gap:5px;padding:6px 12px;border-radius:9px;background:rgba(59,130,246,.12);color:#60A5FA;border:1px solid rgba(59,130,246,.3);font-size:12px;font-weight:600;cursor:pointer;white-space:nowrap;">✏️ Edit</button>
+                   <button onclick="openDeactivateModal(this)" data-id="${c.id}" data-name="${esc(c.name)}" style="display:inline-flex;align-items:center;gap:5px;padding:6px 12px;border-radius:9px;background:rgba(100,116,139,.12);color:#94A3B8;border:1px solid rgba(100,116,139,.3);font-size:12px;font-weight:600;cursor:pointer;white-space:nowrap;">⛔ Nonaktifkan</button>
+                   <button onclick="deleteItem('/customers/${c.id}','Hapus pelanggan ini?')" style="display:inline-flex;align-items:center;gap:5px;padding:6px 12px;border-radius:9px;background:rgba(239,68,68,.1);color:#EF4444;border:1px solid rgba(239,68,68,.25);font-size:12px;font-weight:600;cursor:pointer;white-space:nowrap;">🗑 Hapus</button>`;
+            return `<tr data-autoload-row="1">
+                <td style="color:var(--muted)">#${c.id}</td>
+                <td><div style="font-weight:600">${esc(c.name)}</div><div style="font-size:12px;color:var(--muted);margin-top:2px">📱 ${esc(c.phone || '-')}</div></td>
+                <td><div>${esc(c.package_name || '-')}</div><div style="font-size:12px;color:var(--muted)">${esc(c.router_name || '-')}</div></td>
+                <td><code style="background:rgba(255,255,255,.08);padding:2px 8px;border-radius:6px;font-size:12px">${esc(c.pppoe_username || '-')}</code></td>
+                <td><div style="font-size:12px;color:var(--primary);font-weight:600">${c.billing_method === 'rolling' ? 'Rolling 30' : 'Bulanan'}</div><div style="color:var(--muted)">Tgl ${c.isolation_date || 20}</div></td>
+                <td>${statusHtml}</td>
+                <td><div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">${actionHtml}</div></td>
+            </tr>`;
+        }
+    });
+})();
+</script>
 </body>
 
 </html>

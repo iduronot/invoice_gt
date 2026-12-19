@@ -84,6 +84,59 @@ router.get('/', async (req, res) => {
     }
 });
 
+// GET /olt/api/list — Auto-load paging endpoint
+router.get('/api/list', async (req, res) => {
+    try {
+        const page         = Math.max(1, parseInt(req.query.page, 10) || 1);
+        const perPage      = Math.min(100, Math.max(20, parseInt(req.query.perPage, 10) || 50));
+        const offset       = (page - 1) * perPage;
+        const search       = req.query.search || '';
+        const oltFilter    = req.query.olt_id || '';
+        const statusFilter = req.query.status || '';
+
+        const conditions = [];
+        const params     = [];
+        if (search) {
+            conditions.push('(u.name LIKE ? OR u.sn LIKE ? OR u.mac LIKE ?)');
+            params.push(`%${search}%`, `%${search}%`, `%${search}%`);
+        }
+        if (oltFilter) {
+            conditions.push('u.olt_id = ?');
+            params.push(oltFilter);
+        }
+        if (statusFilter) {
+            conditions.push('u.status = ?');
+            params.push(statusFilter);
+        }
+
+        const where = conditions.length ? 'WHERE ' + conditions.join(' AND ') : '';
+        const [rows] = await pool.query(`
+            SELECT u.*, o.name as olt_name, o.brand as olt_brand
+            FROM hioso_onus u
+            JOIN hioso_olts o ON u.olt_id = o.id
+            ${where}
+            ORDER BY u.olt_id ASC, u.status DESC, u.rx_power ASC
+            LIMIT ? OFFSET ?
+        `, [...params, perPage, offset]);
+
+        const [[{ total }]] = await pool.query(
+            `SELECT COUNT(*) as total FROM hioso_onus u JOIN hioso_olts o ON u.olt_id = o.id ${where}`,
+            params
+        );
+
+        res.json({
+            success: true,
+            rows,
+            page,
+            perPage,
+            total,
+            totalPages: Math.max(1, Math.ceil(total / perPage))
+        });
+    } catch (err) {
+        res.status(500).json({ success: false, message: err.message });
+    }
+});
+
 /**
  * Ekstrak nomor PON port dari onu_index berdasarkan format index & profile OLT.
  *

@@ -315,7 +315,7 @@
                         <th><%= t.action %></th>
                     </tr>
                 </thead>
-                <tbody>
+                <tbody id="billingTableBody">
                 <% if (invoices && invoices.length > 0) { %>
                     <% invoices.forEach(i => {
                     const isOverdueRow = i.status === 'unpaid' && i.due_date && new Date(i.due_date) < new Date();
@@ -427,32 +427,13 @@
                 </tbody>
             </table>
 
-            <!-- Pagination -->
-            <% if (pagination.totalPages >= 1) { %>
-            <%
-                const buildUrl = (p) => {
-                    const q = new URLSearchParams();
-                    if (search)                  q.set('search', search);
-                    if (statusFilter !== 'all')  q.set('status', statusFilter);
-                    if (dateFrom)                q.set('dateFrom', dateFrom);
-                    if (dateTo)                  q.set('dateTo', dateTo);
-                    if (dateField)               q.set('dateField', dateField);
-                    q.set('page', p);
-                    return '/billing?' + q.toString();
-                };
-            %>
-            <div class="pagination">
-                <div class="page-info">
-                    Menampilkan <b><%= Math.min((pagination.page-1)*pagination.perPage+1, pagination.total) %>–<%= Math.min(pagination.page*pagination.perPage, pagination.total) %></b>
-                    dari <b><%= pagination.total %></b> invoice
-                </div>
-                <div class="page-btns">
-                    <a href="<%= buildUrl(pagination.page-1) %>" class="page-btn <%= pagination.page <= 1 ? 'disabled' : '' %>" style="<%= pagination.page <= 1 ? 'pointer-events:none;opacity:.4;' : '' %>">← Prev</a>
-                    <span class="page-btn active"><%= pagination.page %> / <%= pagination.totalPages %></span>
-                    <a href="<%= buildUrl(pagination.page+1) %>" class="page-btn <%= pagination.page >= pagination.totalPages ? 'disabled' : '' %>" style="<%= pagination.page >= pagination.totalPages ? 'pointer-events:none;opacity:.4;' : '' %>">Next →</a>
-                </div>
+            <!-- Auto-Load Pagination -->
+            <div id="billingAutoLoadSentinel" style="padding:18px;text-align:center;display:flex;flex-direction:column;align-items:center;gap:10px;">
+                <div id="billingAutoLoadStatus" style="color:var(--muted);font-size:13px;"></div>
+                <button type="button" id="billingAutoLoadBtn" class="page-btn" style="display:none;padding:8px 18px;cursor:pointer;">
+                    Muat Lebih Banyak
+                </button>
             </div>
-            <% } %>
         </div>
 
     </div>
@@ -782,5 +763,53 @@ function doPrint(){document.getElementById('printFrame').contentWindow.print();}
     </div>
     <iframe id="printFrame" src="about:blank" style="width:min(860px,96vw);height:85vh;border:none;border-radius:16px;background:white;box-shadow:0 25px 60px rgba(0,0,0,0.5)"></iframe>
 </div>
+<script src="/js/auto-load.js"></script>
+<script>
+(function() {
+    const params = {
+        search: <%- JSON.stringify(search || '') %>,
+        status: <%- JSON.stringify(statusFilter || 'all') %>,
+        proof:  <%- JSON.stringify(proofFilter || '') %>,
+        dateFrom: <%- JSON.stringify(dateFrom || '') %>,
+        dateTo:   <%- JSON.stringify(dateTo || '') %>,
+        dateField: <%- JSON.stringify(dateField || 'created_at') %>
+    };
+    initAutoLoad({
+        sentinel: '#billingAutoLoadSentinel',
+        tbody: '#billingTableBody',
+        statusEl: '#billingAutoLoadStatus',
+        buttonEl: '#billingAutoLoadBtn',
+        page: <%= pagination.page %>,
+        totalPages: <%= pagination.totalPages %>,
+        total: <%= pagination.total %>,
+        fetchPage: async (nextPage) => {
+            const qs = new URLSearchParams({ ...params, page: String(nextPage) });
+            const res = await fetch('/billing/api/list?' + qs.toString());
+            return res.json();
+        },
+        renderRow: (i) => {
+            const esc = window.escapeHtml;
+            const amt = 'Rp ' + Number(i.amount || 0).toLocaleString('id-ID');
+            const due = i.due_date ? new Date(i.due_date + (String(i.due_date).length === 10 ? 'T00:00:00' : '')).toLocaleDateString('id-ID', { day: 'numeric', month: 'short', year: 'numeric' }) : '-';
+            const badge = i.status === 'paid'
+                ? '<span class="badge badge-paid">Lunas</span>'
+                : '<span class="badge badge-unpaid">Belum Lunas</span>';
+            const payBtn = i.status !== 'paid'
+                ? `<button class="btn-sm" onclick="markPaid(${Number(i.id)})" style="background:rgba(16,185,129,.15);color:#10B981;border:1px solid rgba(16,185,129,.3);padding:5px 10px;border-radius:7px;font-size:12px;cursor:pointer;">✓ Lunas</button>`
+                : '';
+            return `<tr data-autoload-row="1">
+                <td style="color:var(--muted);font-size:12px;">#${esc(i.invoice_number || i.id)}</td>
+                <td><div style="font-weight:600">${esc(i.customer_name || '-')}</div><div style="font-size:11px;color:var(--muted)">${esc(i.pppoe_username || '')}</div></td>
+                <td>${esc(i.package_name || '-')}</td>
+                <td style="font-weight:700">${esc(amt)}</td>
+                <td>${esc(due)}</td>
+                <td>${badge}</td>
+                <td>${esc(i.payment_method || '-')}</td>
+                <td><div style="display:flex;gap:6px;flex-wrap:wrap;">${payBtn}<a href="/print/invoice?id=${Number(i.id)}" target="_blank" style="padding:5px 10px;border-radius:7px;border:1px solid var(--border);font-size:12px;text-decoration:none;color:var(--text);">🖨</a></div></td>
+            </tr>`;
+        }
+    });
+})();
+</script>
 </body>
 </html>

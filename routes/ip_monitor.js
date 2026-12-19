@@ -1,12 +1,48 @@
 const express  = require('express');
 const router   = express.Router();
-const { exec } = require('child_process');
+const { execFile } = require('child_process');
 const net      = require('net');
 const axios    = require('axios');
 const IS_WIN   = process.platform === 'win32';
 
 let pool;
 router.setPool = (dbPool) => { pool = dbPool; };
+
+// ── Helper: validasi host / IP / URL ─────────────────────────────
+function isValidHost(host) {
+    if (typeof host !== 'string') return false;
+    const h = host.trim();
+    if (!h || h.length > 253) return false;
+    if (net.isIP(h) !== 0) return true;
+    // RFC-safe hostname (no spaces, slashes, quotes, shell metacharacters)
+    return /^[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)*$/.test(h);
+}
+
+function isValidHttpTarget(target) {
+    if (typeof target !== 'string') return false;
+    const raw = target.trim();
+    if (!raw) return false;
+    try {
+        const parsed = new URL(/^https?:\/\//i.test(raw) ? raw : `http://${raw}`);
+        return (parsed.protocol === 'http:' || parsed.protocol === 'https:') && Boolean(parsed.hostname);
+    } catch {
+        return false;
+    }
+}
+
+function validateMonitorTarget(checkType, ipAddress, port) {
+    const type = ['icmp', 'tcp', 'http'].includes(checkType) ? checkType : 'icmp';
+    if (type === 'http') {
+        if (!isValidHttpTarget(ipAddress)) return 'Target URL HTTP/HTTPS tidak valid';
+    } else {
+        if (!isValidHost(ipAddress)) return 'Host atau IP address tidak valid';
+    }
+    if (type === 'tcp') {
+        const p = parseInt(port, 10);
+        if (isNaN(p) || p < 1 || p > 65535) return 'Port TCP harus antara 1 dan 65535';
+    }
+    return null;
+}
 
 // ── Helper: ping via TCP connect (faster, no root needed) ─────────
 function tcpCheck(host, port, timeoutMs = 3000) {
@@ -26,14 +62,18 @@ function tcpCheck(host, port, timeoutMs = 3000) {
     });
 }
 
-// ── Helper: ICMP ping via OS command ─────────────────────────────
+// ── Helper: ICMP ping via OS command (tanpa shell) ───────────────
 function icmpPing(host, timeoutMs = 3000) {
     return new Promise((resolve) => {
+        if (!isValidHost(host)) {
+            return resolve({ up: false, ms: null });
+        }
+        const safeHost = host.trim();
         const t0  = Date.now();
-        const cmd = IS_WIN
-            ? `ping -n 1 -w ${timeoutMs} ${host}`
-            : `ping -c 1 -W ${Math.ceil(timeoutMs / 1000)} ${host}`;
-        exec(cmd, { timeout: timeoutMs + 1000 }, (err, stdout) => {
+        const args = IS_WIN
+            ? ['-n', '1', '-w', String(Math.max(100, parseInt(timeoutMs, 10) || 3000)), safeHost]
+            : ['-c', '1', '-W', String(Math.max(1, Math.ceil((parseInt(timeoutMs, 10) || 3000) / 1000))), safeHost];
+        execFile('ping', args, { timeout: timeoutMs + 1000, shell: false }, (err, stdout) => {
             const ms  = Date.now() - t0;
             const up  = !err && (IS_WIN
                 ? /TTL=/i.test(stdout)
@@ -45,6 +85,9 @@ function icmpPing(host, timeoutMs = 3000) {
 
 // ── Helper: HTTP check ────────────────────────────────────────────
 async function httpCheck(url, timeoutMs = 5000) {
+    if (!isValidHttpTarget(url)) {
+        return { up: false, ms: 0, statusCode: null };
+    }
     const t0 = Date.now();
     try {
         const r = await axios.get(url, { timeout: timeoutMs, validateStatus: () => true });
@@ -197,10 +240,14 @@ router.post('/', async (req, res) => {
     try {
         const { name, ip_address, port, check_type, check_interval, notes } = req.body;
         if (!name || !ip_address) return res.json({ success: false, message: 'Nama dan target wajib diisi' });
+        const safeType = ['icmp', 'tcp', 'http'].includes(check_type) ? check_type : 'icmp';
+        const targetErr = validateMonitorTarget(safeType, ip_address, port);
+        if (targetErr) return res.status(400).json({ success: false, message: targetErr });
+        const safePort = port ? parseInt(port, 10) : null;
         await pool.query(
             `INSERT INTO ip_monitors (name, ip_address, port, check_type, check_interval, notes, status, enabled)
              VALUES (?, ?, ?, ?, ?, ?, 'unknown', 1)`,
-            [name.trim(), ip_address.trim(), port || null, check_type || 'icmp', parseInt(check_interval) || 5, notes || null]
+            [name.trim(), ip_address.trim(), safePort, safeType, Math.max(1, parseInt(check_interval, 10) || 5), notes || null]
         );
         res.json({ success: true, message: `Target "${name}" berhasil ditambahkan` });
     } catch (e) {
@@ -212,9 +259,14 @@ router.post('/', async (req, res) => {
 router.put('/:id', async (req, res) => {
     try {
         const { name, ip_address, port, check_type, check_interval, notes } = req.body;
+        if (!name || !ip_address) return res.status(400).json({ success: false, message: 'Nama dan target wajib diisi' });
+        const safeType = ['icmp', 'tcp', 'http'].includes(check_type) ? check_type : 'icmp';
+        const targetErr = validateMonitorTarget(safeType, ip_address, port);
+        if (targetErr) return res.status(400).json({ success: false, message: targetErr });
+        const safePort = port ? parseInt(port, 10) : null;
         await pool.query(
             `UPDATE ip_monitors SET name=?, ip_address=?, port=?, check_type=?, check_interval=?, notes=? WHERE id=?`,
-            [name.trim(), ip_address.trim(), port || null, check_type || 'icmp', parseInt(check_interval) || 5, notes || null, req.params.id]
+            [name.trim(), ip_address.trim(), safePort, safeType, Math.max(1, parseInt(check_interval, 10) || 5), notes || null, req.params.id]
         );
         res.json({ success: true, message: 'Target diperbarui' });
     } catch (e) {

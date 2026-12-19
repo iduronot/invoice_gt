@@ -108,6 +108,48 @@ router.get('/', async (req, res) => {
     }
 });
 
+// GET /expenses/api/list — Auto-load paging endpoint
+router.get('/api/list', async (req, res) => {
+    try {
+        const page      = Math.max(1, parseInt(req.query.page, 10) || 1);
+        const perPage   = Math.min(100, Math.max(10, parseInt(req.query.perPage, 10) || 20));
+        const offset    = (page - 1) * perPage;
+        const search    = req.query.search   || '';
+        const catFilter = req.query.category || '';
+        const now       = new Date();
+        const monthFilter = req.query.month !== undefined ? (req.query.month || '') : (now.getMonth() + 1);
+        const yearFilter  = req.query.year  || now.getFullYear();
+
+        const conds = [], params = [];
+        if (search)      { conds.push('(e.description LIKE ? OR e.notes LIKE ?)'); params.push(`%${search}%`, `%${search}%`); }
+        if (catFilter)   { conds.push('e.category_id = ?'); params.push(catFilter); }
+        if (monthFilter) { conds.push('MONTH(e.date) = ?'); params.push(monthFilter); }
+        conds.push('YEAR(e.date) = ?'); params.push(yearFilter);
+        const where = 'WHERE ' + conds.join(' AND ');
+
+        const [rows] = await pool.query(
+            `SELECT e.*, c.name as category_name, c.color as category_color, c.icon as category_icon
+             FROM expenses e LEFT JOIN expense_categories c ON e.category_id = c.id
+             ${where} ORDER BY e.date DESC, e.id DESC LIMIT ? OFFSET ?`,
+            [...params, perPage, offset]
+        );
+        const [[{ total }]] = await pool.query(
+            `SELECT COUNT(*) as total FROM expenses e LEFT JOIN expense_categories c ON e.category_id = c.id ${where}`,
+            params
+        );
+        res.json({
+            success: true,
+            rows,
+            page,
+            perPage,
+            total,
+            totalPages: Math.max(1, Math.ceil(total / perPage))
+        });
+    } catch (err) {
+        res.status(500).json({ success: false, message: err.message });
+    }
+});
+
 // POST /expenses/api/add
 router.post('/api/add', async (req, res) => {
     try {
