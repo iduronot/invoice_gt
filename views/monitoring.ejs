@@ -184,7 +184,7 @@
             </div>
             <span id="weak-count" style="font-size:11px;color:var(--text-muted)"></span>
         </div>
-        <div style="overflow-x:auto">
+        <div id="weakScrollWrap" style="overflow-x:auto;overflow-y:auto;max-height:460px;">
             <table class="sig-table">
                 <thead>
                     <tr>
@@ -197,6 +197,12 @@
                 </thead>
                 <tbody id="weakTable"><tr><td colspan="5" class="empty">Memuat...</td></tr></tbody>
             </table>
+            <div id="weakAutoLoadBar" style="padding:12px;text-align:center;display:flex;flex-direction:column;align-items:center;gap:8px;border-top:1px solid var(--border);">
+                <div id="weakAutoLoadStatus" style="font-size:11px;color:var(--text-muted)"></div>
+                <button type="button" id="weakLoadMoreBtn" onclick="loadWeakMore()" style="display:none;padding:6px 14px;border-radius:8px;border:1px solid var(--border);background:var(--sub-bg, rgba(255,255,255,.06));color:var(--text);font-size:12px;cursor:pointer;">
+                    Muat Lebih Banyak
+                </button>
+            </div>
         </div>
     </div>
 
@@ -320,21 +326,93 @@ async function loadRouters(){
     }catch(_){}
 }
 
+const _weakState = { page: 0, totalPages: 1, total: 0, loaded: 0, loading: false, observer: null };
+
+function _escWeak(v){
+    return String(v ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+}
+
+function _renderWeakRow(u){
+    return `<tr>
+        <td><div style="font-weight:700">${_escWeak(u.name||'—')}</div><div style="font-size:10px;color:var(--text-muted);font-family:monospace">${_escWeak(u.sn||'')}</div></td>
+        <td style="font-size:12px">${u.customer_name ? _escWeak(u.customer_name) : '<span style="color:var(--text-muted)">—</span>'}</td>
+        <td style="font-size:12px">${_escWeak(u.olt_name)}</td>
+        <td>${rxPill(u.rx_power,u.status)}</td>
+        <td><span style="font-size:11px;font-weight:700;color:${u.status==='Up'?'#10B981':'#EF4444'}">${_escWeak(u.status||'—')}</span></td>
+    </tr>`;
+}
+
+function _updateWeakFooter(){
+    const statusEl = document.getElementById('weakAutoLoadStatus');
+    const btnEl = document.getElementById('weakLoadMoreBtn');
+    document.getElementById('weak-count').textContent = _weakState.total > 0
+        ? `${_weakState.loaded} / ${_weakState.total} perangkat`
+        : '0 perangkat';
+    if (!statusEl || !btnEl) return;
+    if (_weakState.total === 0) {
+        statusEl.textContent = '';
+        btnEl.style.display = 'none';
+    } else if (_weakState.page >= _weakState.totalPages) {
+        statusEl.textContent = `Semua data ditampilkan (${_weakState.total})`;
+        btnEl.style.display = 'none';
+    } else {
+        statusEl.textContent = _weakState.loading
+            ? 'Memuat halaman berikutnya...'
+            : `Menampilkan ${_weakState.loaded} dari ${_weakState.total} ONU bermasalah`;
+        btnEl.style.display = 'inline-flex';
+        btnEl.disabled = _weakState.loading;
+        btnEl.textContent = _weakState.loading ? '⏳ Memuat...' : 'Muat Lebih Banyak';
+    }
+}
+
 async function loadWeak(){
+    _weakState.page = 0;
+    _weakState.loaded = 0;
+    _weakState.total = 0;
+    _weakState.totalPages = 1;
+    await loadWeakMore(true);
+    _initWeakObserver();
+}
+
+async function loadWeakMore(reset = false){
+    if (_weakState.loading) return;
+    if (!reset && _weakState.page >= _weakState.totalPages) return;
+    _weakState.loading = true;
+    _updateWeakFooter();
     try{
-        const d=await fetch('/monitoring/api/weak-signal').then(r=>r.json());
-        if(!d.success)return;
-        const tbody=document.getElementById('weakTable');
-        document.getElementById('weak-count').textContent=d.onus.length+' perangkat';
-        if(!d.onus.length){tbody.innerHTML='<tr><td colspan="5" class="empty" style="color:#10B981">✅ Semua ONU sinyal baik</td></tr>';return;}
-        tbody.innerHTML=d.onus.map(u=>`<tr>
-            <td><div style="font-weight:700">${u.name||'—'}</div><div style="font-size:10px;color:var(--text-muted);font-family:monospace">${u.sn||''}</div></td>
-            <td style="font-size:12px">${u.customer_name||'<span style="color:var(--text-muted)">—</span>'}</td>
-            <td style="font-size:12px">${u.olt_name}</td>
-            <td>${rxPill(u.rx_power,u.status)}</td>
-            <td><span style="font-size:11px;font-weight:700;color:${u.status==='Up'?'#10B981':'#EF4444'}">${u.status||'—'}</span></td>
-        </tr>`).join('');
+        const nextPage = reset ? 1 : (_weakState.page + 1);
+        const d = await fetch(`/monitoring/api/weak-signal?page=${nextPage}&perPage=20`).then(r => r.json());
+        if (!d.success) return;
+        const tbody = document.getElementById('weakTable');
+        _weakState.page = d.page || nextPage;
+        _weakState.total = d.total ?? d.onus.length;
+        _weakState.totalPages = d.totalPages || 1;
+        if (reset && !d.onus.length) {
+            tbody.innerHTML = '<tr><td colspan="5" class="empty" style="color:#10B981">✅ Semua ONU sinyal baik</td></tr>';
+            _weakState.loaded = 0;
+        } else if (reset) {
+            tbody.innerHTML = d.onus.map(_renderWeakRow).join('');
+            _weakState.loaded = d.onus.length;
+        } else {
+            tbody.insertAdjacentHTML('beforeend', d.onus.map(_renderWeakRow).join(''));
+            _weakState.loaded += d.onus.length;
+        }
     }catch(_){}
+    finally {
+        _weakState.loading = false;
+        _updateWeakFooter();
+    }
+}
+
+function _initWeakObserver(){
+    if (_weakState.observer || !('IntersectionObserver' in window)) return;
+    const root = document.getElementById('weakScrollWrap');
+    const target = document.getElementById('weakAutoLoadBar');
+    if (!root || !target) return;
+    _weakState.observer = new IntersectionObserver((entries) => {
+        if (entries.some(e => e.isIntersecting)) loadWeakMore(false);
+    }, { root, rootMargin: '120px 0px' });
+    _weakState.observer.observe(target);
 }
 
 async function loadAlerts(){

@@ -122,9 +122,13 @@ router.get('/api/routers', async (req, res) => {
     }
 });
 
-// GET /monitoring/api/weak-signal — ONU sinyal lemah atau offline
+// GET /monitoring/api/weak-signal — ONU sinyal lemah atau offline (dengan pagination)
 router.get('/api/weak-signal', async (req, res) => {
     try {
+        const page    = Math.max(1, parseInt(req.query.page, 10) || 1);
+        const perPage = Math.min(100, Math.max(10, parseInt(req.query.perPage, 10) || 20));
+        const offset  = (page - 1) * perPage;
+
         const [onus] = await pool.query(`
             SELECT
                 u.id, u.name, u.sn, u.rx_power, u.status, u.last_updated,
@@ -140,9 +144,24 @@ router.get('/api/weak-signal', async (req, res) => {
             ORDER BY
                 CASE WHEN u.status='Down' THEN 0 ELSE 1 END ASC,
                 CAST(u.rx_power AS DECIMAL(10,2)) ASC
-            LIMIT 50
+            LIMIT ? OFFSET ?
+        `, [perPage, offset]);
+
+        const [[{ total }]] = await pool.query(`
+            SELECT COUNT(*) AS total
+            FROM hioso_onus u
+            WHERE u.status = 'Down'
+               OR CAST(u.rx_power AS DECIMAL(10,2)) < -27
         `);
-        res.json({ success: true, onus });
+
+        res.json({
+            success: true,
+            onus,
+            page,
+            perPage,
+            total,
+            totalPages: Math.max(1, Math.ceil(total / perPage))
+        });
     } catch (e) {
         res.json({ success: false, message: e.message });
     }
