@@ -122,6 +122,76 @@ router.get('/api/routers', async (req, res) => {
     }
 });
 
+// GET /monitoring/api/onus — Detail ONU berdasarkan filter kartu (online/offline/weak/critical/all)
+router.get('/api/onus', async (req, res) => {
+    try {
+        const type    = String(req.query.type || 'all').toLowerCase();
+        const oltId   = req.query.olt_id || '';
+        const search  = String(req.query.search || '').trim();
+        const page    = Math.max(1, parseInt(req.query.page, 10) || 1);
+        const perPage = Math.min(100, Math.max(10, parseInt(req.query.perPage, 10) || 25));
+        const offset  = (page - 1) * perPage;
+
+        const conds = [];
+        const params = [];
+
+        if (type === 'online') {
+            conds.push("u.status = 'Up'");
+        } else if (type === 'offline') {
+            conds.push("u.status = 'Down'");
+        } else if (type === 'weak') {
+            conds.push("u.status = 'Up' AND CAST(u.rx_power AS DECIMAL(10,2)) < -27");
+        } else if (type === 'critical') {
+            conds.push("CAST(u.rx_power AS DECIMAL(10,2)) < -30");
+        }
+
+        if (oltId) {
+            conds.push('u.olt_id = ?');
+            params.push(oltId);
+        }
+        if (search) {
+            conds.push('(u.name LIKE ? OR u.sn LIKE ? OR u.mac LIKE ? OR c.name LIKE ?)');
+            params.push(`%${search}%`, `%${search}%`, `%${search}%`, `%${search}%`);
+        }
+
+        const where = conds.length ? 'WHERE ' + conds.join(' AND ') : '';
+
+        const [rows] = await pool.query(`
+            SELECT
+                u.id, u.olt_id, u.onu_index, u.pon_port, u.name, u.sn, u.mac,
+                u.tx_power, u.rx_power, u.status, u.last_updated,
+                o.name  AS olt_name,
+                o.brand AS olt_brand,
+                c.name  AS customer_name,
+                c.phone AS customer_phone
+            FROM hioso_onus u
+            JOIN hioso_olts o ON o.id = u.olt_id
+            LEFT JOIN customers c ON c.pppoe_username = u.name
+            ${where}
+            ORDER BY o.name ASC, u.pon_port ASC, CASE WHEN u.status='Down' THEN 0 ELSE 1 END ASC, CAST(u.rx_power AS DECIMAL(10,2)) ASC
+            LIMIT ? OFFSET ?
+        `, [...params, perPage, offset]);
+
+        const [[{ total }]] = await pool.query(`
+            SELECT COUNT(*) AS total
+            FROM hioso_onus u
+            LEFT JOIN customers c ON c.pppoe_username = u.name
+            ${where}
+        `, params);
+
+        res.json({
+            success: true,
+            rows,
+            page,
+            perPage,
+            total,
+            totalPages: Math.max(1, Math.ceil(total / perPage))
+        });
+    } catch (e) {
+        res.status(500).json({ success: false, message: e.message });
+    }
+});
+
 // GET /monitoring/api/weak-signal — ONU sinyal lemah atau offline (dengan pagination)
 router.get('/api/weak-signal', async (req, res) => {
     try {
@@ -131,7 +201,7 @@ router.get('/api/weak-signal', async (req, res) => {
 
         const [onus] = await pool.query(`
             SELECT
-                u.id, u.name, u.sn, u.rx_power, u.status, u.last_updated,
+                u.id, u.name, u.sn, u.onu_index, u.pon_port, u.rx_power, u.status, u.last_updated,
                 o.name  AS olt_name,
                 c.name  AS customer_name,
                 c.id    AS customer_id,
