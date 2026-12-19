@@ -6,6 +6,17 @@ router.setPool = (dbPool) => { pool = dbPool; };
 
 const HiosoOLT = require('../helpers/olt');
 
+// Middleware: hanya admin yang boleh mengelola perangkat OLT (tambah/edit/hapus/test/discovery)
+const adminOnlyOlt = (req, res, next) => {
+    if (!req.session || req.session.role !== 'admin') {
+        return res.status(403).json({
+            success: false,
+            message: 'Akses ditolak: teknisi tidak diizinkan mengelola perangkat OLT.'
+        });
+    }
+    next();
+};
+
 // GET /olt — dengan pagination, filter OLT, status, dan pencarian nama
 router.get('/', async (req, res) => {
     try {
@@ -320,8 +331,8 @@ router.post('/api/onu/vlan', async (req, res) => {
     }
 });
 
-// CRUD for OLTs
-router.post('/api/olts', async (req, res) => {
+// CRUD for OLTs (admin only)
+router.post('/api/olts', adminOnlyOlt, async (req, res) => {
     const { name, host, port, community, web_user, web_password, brand, model } = req.body;
     try {
         await pool.query(
@@ -334,7 +345,7 @@ router.post('/api/olts', async (req, res) => {
     }
 });
 
-router.put('/api/olts/:id', async (req, res) => {
+router.put('/api/olts/:id', adminOnlyOlt, async (req, res) => {
     const { name, host, port, community, status, web_user, web_password, brand, model } = req.body;
     try {
         await pool.query(
@@ -347,7 +358,7 @@ router.put('/api/olts/:id', async (req, res) => {
     }
 });
 
-router.delete('/api/olts/:id', async (req, res) => {
+router.delete('/api/olts/:id', adminOnlyOlt, async (req, res) => {
     try {
         await pool.query('DELETE FROM hioso_olts WHERE id=?', [req.params.id]);
         res.json({ success: true, message: 'OLT berhasil dihapus' });
@@ -423,7 +434,7 @@ router.get('/api/pon-onus', async (req, res) => {
     }
 });
 
-router.post('/api/test', async (req, res) => {
+router.post('/api/test', adminOnlyOlt, async (req, res) => {
     const { host, community } = req.body;
     try {
         const helper = new HiosoOLT(host, community || 'public');
@@ -438,7 +449,7 @@ router.post('/api/test', async (req, res) => {
 });
 
 // Endpoint diagnostik: walk sub-tree SNMP untuk menemukan OID yang tepat
-router.post('/api/snmpwalk-discovery', async (req, res) => {
+router.post('/api/snmpwalk-discovery', adminOnlyOlt, async (req, res) => {
     const { olt_id, subtree } = req.body;
     if (!subtree) return res.json({ success: false, message: 'Parameter subtree (OID) wajib diisi' });
     try {

@@ -162,9 +162,11 @@
                 <button onclick="switchTab('pon', this)">
                     <i class="fas fa-diagram-project"></i> PON View
                 </button>
+                <% if (user && user.role === 'admin') { %>
                 <button onclick="switchTab('cfg', this)">
                     <i class="fas fa-cog"></i> <%= t.manage_olt_device || 'Kelola OLT' %>
                 </button>
+                <% } %>
             </div>
 
             <!-- TAB MONITOR ONU -->
@@ -308,6 +310,7 @@
                 </div>
             </div><!-- end tab-pon -->
 
+            <% if (user && user.role === 'admin') { %>
             <!-- TAB KELOLA OLT -->
             <div id="tab-cfg" class="tab-pane">
                 <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:20px;">
@@ -377,6 +380,7 @@
                     </table>
                 </div>
             </div><!-- end tab-cfg -->
+            <% } %>
 
         </div><!-- end olt-box -->
     </div>

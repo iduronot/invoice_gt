@@ -1158,7 +1158,7 @@ SESSION_SECRET=${Math.random().toString(36).substring(2, 15)}
 
   const oltRoutes = require('./routes/olt');
   oltRoutes.setPool(pool);
-  app.use('/olt', adminOnly, oltRoutes);
+  app.use('/olt', requireRole('technician'), oltRoutes);
 
   app.get('/technician', requireRole('technician'), async (req, res) => {
     try {
@@ -1948,7 +1948,7 @@ SESSION_SECRET=${Math.random().toString(36).substring(2, 15)}
 
   const monitoringRouter = require('./routes/monitoring');
   monitoringRouter.setPool(pool);
-  app.use('/monitoring', adminOnly, monitoringRouter);
+  app.use('/monitoring', requireRole('technician'), monitoringRouter);
 
   // Background Tasks / Cron Jobs
 
