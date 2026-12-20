@@ -738,7 +738,30 @@ SESSION_SECRET=${Math.random().toString(36).substring(2, 15)}
   checkAndAddColumn('interns', 'birth_place', "VARCHAR(100) NULL");
   checkAndAddColumn('interns', 'birth_date',  "DATE NULL");
   checkAndAddColumn('interns', 'address',     "TEXT NULL");
-  checkAndAddColumn('interns', 'phone',       "VARCHAR(25) NULL");
+  checkAndAddColumn('interns', 'phone',          "VARCHAR(25) NULL");
+  checkAndAddColumn('interns', 'mentor_user_id', "INT NULL");
+  // Kolom validasi logbook oleh pembimbing magang (teknisi)
+  checkAndAddColumn('logbooks', 'validation_status', "VARCHAR(20) NOT NULL DEFAULT 'pending'");
+  checkAndAddColumn('logbooks', 'validated_by',      "INT NULL");
+  checkAndAddColumn('logbooks', 'validated_at',      "DATETIME NULL");
+  checkAndAddColumn('logbooks', 'validation_note',   "TEXT NULL");
+  // Tabel penilaian magang oleh pembimbing
+  pool.query(`
+    CREATE TABLE IF NOT EXISTS intern_evaluations (
+      id INT AUTO_INCREMENT PRIMARY KEY,
+      intern_id INT NOT NULL UNIQUE,
+      evaluator_id INT NULL,
+      sikap TINYINT UNSIGNED NOT NULL DEFAULT 0,
+      kedisiplinan TINYINT UNSIGNED NOT NULL DEFAULT 0,
+      inovasi TINYINT UNSIGNED NOT NULL DEFAULT 0,
+      kerjasama TINYINT UNSIGNED NOT NULL DEFAULT 0,
+      keterampilan_teknis TINYINT UNSIGNED NOT NULL DEFAULT 0,
+      avg_score DECIMAL(5,2) NOT NULL DEFAULT 0,
+      predicate VARCHAR(30) NULL,
+      notes TEXT NULL,
+      updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+    )
+  `).catch(console.error);
   // Dokumen magang siswa (KTP, surat pengantar, dsb)
   pool.query(`
     CREATE TABLE IF NOT EXISTS intern_documents (
@@ -1912,10 +1935,10 @@ SESSION_SECRET=${Math.random().toString(36).substring(2, 15)}
   attendanceRouter.setPool(pool);
   app.use('/attendance', requireAuth, attendanceRouter);
 
-  // Modul magang — /interns untuk admin, /intern untuk siswa magang
+  // Modul magang — /interns untuk admin & pembimbing teknisi, /intern untuk siswa magang
   const internsRouter = require('./routes/interns');
   internsRouter.setPool(pool);
-  app.use('/interns', adminOnly, internsRouter);
+  app.use('/interns', requireRole('technician'), internsRouter);
   app.use('/intern', requireAuth, (req, res, next) => {
       if (req.session.role !== 'intern' && req.session.role !== 'admin') return res.status(403).send('Akses ditolak');
       next();

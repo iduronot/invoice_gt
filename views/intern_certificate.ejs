@@ -162,6 +162,16 @@
         }
         .cert-stat .l { font-size: 2.7mm; color: var(--muted); text-transform: uppercase; letter-spacing: .6mm; margin-top: .8mm; font-weight: 600; }
 
+        /* Hasil Penilaian */
+        .cert-eval-wrap { margin: 4mm auto 0; max-width: 215mm; width: 100%; }
+        .cert-eval-title { font-size: 2.8mm; font-weight: 800; letter-spacing: .6mm; text-transform: uppercase; color: var(--blue-deep); margin-bottom: 1.5mm; }
+        .cert-eval-tbl { width: 100%; border-collapse: collapse; font-size: 2.9mm; background: rgba(255,255,255,.92); border: 0.3mm solid rgba(37,99,235,.22); border-radius: 2mm; overflow: hidden; }
+        .cert-eval-tbl th { background: linear-gradient(90deg, rgba(249,115,22,.12), rgba(37,99,235,.12)); color: var(--blue-deep); font-weight: 700; padding: 1.6mm 2.5mm; border-bottom: 0.3mm solid rgba(37,99,235,.2); text-align: center; }
+        .cert-eval-tbl td { padding: 1.6mm 2.5mm; border-bottom: 0.2mm solid #E2E8F0; color: var(--ink); text-align: center; font-weight: 600; }
+        .cert-eval-tbl tr:last-child td { border-bottom: none; }
+        .cert-eval-avg { color: var(--orange-deep); font-weight: 800; }
+        .cert-eval-note { font-size: 2.5mm; color: var(--muted); font-style: italic; margin-top: 1.2mm; }
+
         /* Footer tanda tangan */
         .cert-footer {
             margin-top: auto;
@@ -262,7 +272,41 @@
             <div class="cert-stat"><div class="v"><%= att.total || 0 %></div><div class="l">Hari Hadir</div></div>
             <div class="cert-stat"><div class="v"><%= att.hadir || 0 %></div><div class="l">Tepat Waktu</div></div>
             <div class="cert-stat"><div class="v"><%= log_count %></div><div class="l">Logbook Diisi</div></div>
+            <% if (typeof evaluation !== 'undefined' && evaluation) { %>
+            <div class="cert-stat"><div class="v"><%= Number(evaluation.avg_score || 0).toFixed(1) %></div><div class="l"><%= evaluation.predicate || 'Nilai Akhir' %></div></div>
+            <% } %>
         </div>
+
+        <% if (typeof evaluation !== 'undefined' && evaluation) { %>
+        <div class="cert-eval-wrap">
+            <div class="cert-eval-title">Hasil Penilaian Pembimbing</div>
+            <table class="cert-eval-tbl">
+                <thead>
+                    <tr>
+                        <th>Sikap</th>
+                        <th>Kedisiplinan</th>
+                        <th>Inovasi</th>
+                        <th>Kerja Sama</th>
+                        <th>Keterampilan Teknis</th>
+                        <th>Rata-Rata</th>
+                        <th>Predikat</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    <tr>
+                        <td><%= evaluation.sikap %></td>
+                        <td><%= evaluation.kedisiplinan %></td>
+                        <td><%= evaluation.inovasi %></td>
+                        <td><%= evaluation.kerjasama %></td>
+                        <td><%= evaluation.keterampilan_teknis %></td>
+                        <td class="cert-eval-avg"><%= Number(evaluation.avg_score || 0).toFixed(1) %></td>
+                        <td class="cert-eval-avg"><%= evaluation.predicate || '-' %></td>
+                    </tr>
+                </tbody>
+            </table>
+            <% if (evaluation.notes) { %><div class="cert-eval-note">Catatan: "<%= evaluation.notes %>"</div><% } %>
+        </div>
+        <% } %>
 
         <div class="cert-footer">
             <div class="cert-sign">

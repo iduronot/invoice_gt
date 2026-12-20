@@ -8,6 +8,13 @@ const adminGuard = (req, res, next) => {
     if (req.session.role !== 'admin') return res.status(403).json({ success:false, message:'Akses ditolak' });
     next();
 };
+// Guard: admin atau pembimbing magang (teknisi)
+const mentorOrAdminGuard = (req, res, next) => {
+    if (req.session.role !== 'admin' && req.session.role !== 'technician') {
+        return res.status(403).json({ success:false, message:'Akses ditolak' });
+    }
+    next();
+};
 // Guard: hanya siswa magang
 const internGuard = (req, res, next) => {
     if (req.session.role !== 'intern' && req.session.role !== 'admin') {
@@ -15,6 +22,23 @@ const internGuard = (req, res, next) => {
     }
     next();
 };
+
+function calcPredicate(avg) {
+    if (avg >= 90) return 'Sangat Baik';
+    if (avg >= 80) return 'Baik';
+    if (avg >= 70) return 'Cukup';
+    return 'Perlu Bimbingan';
+}
+
+async function resolveMentor(mentorUserId, fallbackName) {
+    if (!mentorUserId) return { mentor_user_id: null, mentor: fallbackName || null };
+    const [[u]] = await pool.query(
+        "SELECT id, username, name FROM users WHERE id=? AND role='technician'",
+        [mentorUserId]
+    );
+    if (!u) return { mentor_user_id: null, mentor: fallbackName || null };
+    return { mentor_user_id: u.id, mentor: (u.name && u.name.trim()) ? u.name.trim() : u.username };
+}
 
 // ═════════════ SISWA: PROFIL LENGKAP & DOKUMEN MAGANG ═════════════
 
@@ -136,12 +160,13 @@ router.delete('/api/document/:id', internGuard, async (req, res) => {
 // POST /interns/api — tambah siswa magang (buat akun user role=intern + profil)
 router.post('/api', adminGuard, async (req, res) => {
     try {
-        const { username, password, full_name, school, major, start_date, end_date, mentor, email } = req.body;
+        const { username, password, full_name, school, major, start_date, end_date, mentor, mentor_user_id, email } = req.body;
         if (!username || !password || !full_name) {
             return res.json({ success: false, message: 'Username, password, dan nama lengkap wajib diisi' });
         }
         const bcrypt = require('bcryptjs');
         const hashed = await bcrypt.hash(password, 10);
+        const resolved = await resolveMentor(mentor_user_id ? parseInt(mentor_user_id, 10) : null, mentor);
 
         // Buat akun user
         const [uResult] = await pool.query(
@@ -150,10 +175,10 @@ router.post('/api', adminGuard, async (req, res) => {
 
         // Buat profil magang
         await pool.query(
-            `INSERT INTO interns (user_id, full_name, school, major, start_date, end_date, mentor, status)
-             VALUES (?,?,?,?,?,?,?, 'active')`,
+            `INSERT INTO interns (user_id, full_name, school, major, start_date, end_date, mentor, mentor_user_id, status)
+             VALUES (?,?,?,?,?,?,?,?, 'active')`,
             [uResult.insertId, full_name, school || null, major || null,
-             start_date || null, end_date || null, mentor || null]);
+             start_date || null, end_date || null, resolved.mentor, resolved.mentor_user_id]);
 
         res.json({ success: true, message: 'Siswa magang berhasil ditambahkan' });
     } catch (e) {
@@ -167,12 +192,13 @@ router.post('/api', adminGuard, async (req, res) => {
 // PUT /interns/api/:id — edit profil magang
 router.put('/api/:id', adminGuard, async (req, res) => {
     try {
-        const { full_name, school, major, start_date, end_date, mentor, status, password, email } = req.body;
+        const { full_name, school, major, start_date, end_date, mentor, mentor_user_id, status, password, email } = req.body;
+        const resolved = await resolveMentor(mentor_user_id ? parseInt(mentor_user_id, 10) : null, mentor);
         await pool.query(
-            `UPDATE interns SET full_name=?, school=?, major=?, start_date=?, end_date=?, mentor=?, status=?
+            `UPDATE interns SET full_name=?, school=?, major=?, start_date=?, end_date=?, mentor=?, mentor_user_id=?, status=?
              WHERE id=?`,
             [full_name, school || null, major || null, start_date || null,
-             end_date || null, mentor || null, status || 'active', req.params.id]);
+             end_date || null, resolved.mentor, resolved.mentor_user_id, status || 'active', req.params.id]);
 
         // Update email akun
         if (typeof email !== 'undefined') {
@@ -299,15 +325,195 @@ router.get('/attendance', adminGuard, async (req, res) => {
     } catch (e) { res.status(500).send('Error: ' + e.message); }
 });
 
+// ═════════════ PEMBIMBING (TEKNISI): DASHBOARD, VALIDASI LOGBOOK & PENILAIAN ═════════════
+
+// GET /interns/mentor — daftar siswa bimbingan teknisi (atau semua untuk admin)
+router.get('/mentor', mentorOrAdminGuard, async (req, res) => {
+    try {
+        const isAdmin = req.session.role === 'admin';
+        const where = isAdmin ? '' : 'WHERE i.mentor_user_id = ?';
+        const params = isAdmin ? [] : [req.session.userId];
+
+        const [interns] = await pool.query(`
+            SELECT i.*, u.username, u.email,
+                   COALESCE((SELECT COUNT(*) FROM logbooks l WHERE l.user_id = i.user_id), 0) AS log_total,
+                   COALESCE((SELECT COUNT(*) FROM logbooks l WHERE l.user_id = i.user_id AND l.validation_status = 'pending'), 0) AS log_pending,
+                   COALESCE((SELECT COUNT(*) FROM logbooks l WHERE l.user_id = i.user_id AND l.validation_status = 'approved'), 0) AS log_approved,
+                   COALESCE((SELECT COUNT(*) FROM logbooks l WHERE l.user_id = i.user_id AND l.validation_status = 'rejected'), 0) AS log_rejected,
+                   e.sikap, e.kedisiplinan, e.inovasi, e.kerjasama, e.keterampilan_teknis, e.avg_score, e.predicate, e.notes AS eval_notes
+            FROM interns i
+            JOIN users u ON u.id = i.user_id
+            LEFT JOIN intern_evaluations e ON e.intern_id = i.id
+            ${where}
+            ORDER BY i.status ASC, i.full_name ASC
+        `, params);
+
+        res.render('intern_mentor', {
+            user: req.session,
+            interns,
+            currentPage: 'intern_mentor'
+        });
+    } catch (e) { res.status(500).send('Error: ' + e.message); }
+});
+
+// GET /interns/mentor/logbooks — halaman validasi logbook siswa bimbingan
+router.get('/mentor/logbooks', mentorOrAdminGuard, async (req, res) => {
+    try {
+        const isAdmin = req.session.role === 'admin';
+        const month = req.query.month || new Date(Date.now() + 7*3600e3).toISOString().slice(0, 7);
+        const internId = req.query.intern_id ? parseInt(req.query.intern_id, 10) : '';
+        const statusFilter = req.query.status || 'all';
+
+        const internWhere = isAdmin ? '' : 'WHERE mentor_user_id = ?';
+        const internParams = isAdmin ? [] : [req.session.userId];
+        const [interns] = await pool.query(
+            `SELECT id, user_id, full_name, school, major FROM interns ${internWhere} ORDER BY full_name ASC`,
+            internParams
+        );
+
+        const conds = ["DATE_FORMAT(l.log_date, '%Y-%m') = ?"];
+        const params = [month];
+        if (!isAdmin) {
+            conds.push('i.mentor_user_id = ?');
+            params.push(req.session.userId);
+        }
+        if (internId) {
+            conds.push('i.id = ?');
+            params.push(internId);
+        }
+        if (['pending', 'approved', 'rejected'].includes(statusFilter)) {
+            conds.push('l.validation_status = ?');
+            params.push(statusFilter);
+        }
+
+        const [logs] = await pool.query(`
+            SELECT l.*, i.id AS intern_id, i.full_name, i.school, i.major, i.mentor,
+                   v.username AS validator_name
+            FROM logbooks l
+            JOIN interns i ON i.user_id = l.user_id
+            LEFT JOIN users v ON v.id = l.validated_by
+            WHERE ${conds.join(' AND ')}
+            ORDER BY l.log_date DESC, i.full_name ASC
+        `, params);
+
+        res.render('intern_mentor_logbooks', {
+            user: req.session,
+            interns,
+            logs,
+            month,
+            internId,
+            statusFilter,
+            currentPage: 'intern_mentor_logbooks'
+        });
+    } catch (e) { res.status(500).send('Error: ' + e.message); }
+});
+
+// POST /interns/api/logbook/:id/validate — setujui / tolak logbook
+router.post('/api/logbook/:id/validate', mentorOrAdminGuard, async (req, res) => {
+    try {
+        const status = req.body.status === 'rejected' ? 'rejected' : 'approved';
+        const note = req.body.note ? String(req.body.note).trim() : null;
+
+        const [[row]] = await pool.query(
+            `SELECT l.id, i.mentor_user_id
+             FROM logbooks l
+             JOIN interns i ON i.user_id = l.user_id
+             WHERE l.id = ?`,
+            [req.params.id]
+        );
+        if (!row) return res.status(404).json({ success: false, message: 'Logbook tidak ditemukan' });
+        if (req.session.role !== 'admin' && Number(row.mentor_user_id) !== Number(req.session.userId)) {
+            return res.status(403).json({ success: false, message: 'Anda bukan pembimbing siswa ini' });
+        }
+
+        await pool.query(
+            `UPDATE logbooks
+             SET validation_status = ?, validated_by = ?, validated_at = NOW(), validation_note = ?
+             WHERE id = ?`,
+            [status, req.session.userId, note, req.params.id]
+        );
+
+        res.json({
+            success: true,
+            message: status === 'approved' ? 'Logbook disetujui' : 'Logbook ditolak'
+        });
+    } catch (e) { res.status(500).json({ success: false, message: e.message }); }
+});
+
+// GET /interns/api/evaluation/:internId — ambil nilai penilaian magang
+router.get('/api/evaluation/:internId', mentorOrAdminGuard, async (req, res) => {
+    try {
+        const [[intern]] = await pool.query('SELECT id, full_name, mentor_user_id FROM interns WHERE id = ?', [req.params.internId]);
+        if (!intern) return res.status(404).json({ success: false, message: 'Siswa tidak ditemukan' });
+        if (req.session.role !== 'admin' && Number(intern.mentor_user_id) !== Number(req.session.userId)) {
+            return res.status(403).json({ success: false, message: 'Anda bukan pembimbing siswa ini' });
+        }
+        const [[evaluation]] = await pool.query('SELECT * FROM intern_evaluations WHERE intern_id = ?', [intern.id]);
+        res.json({ success: true, intern, evaluation: evaluation || null });
+    } catch (e) { res.status(500).json({ success: false, message: e.message }); }
+});
+
+// POST /interns/api/evaluation/:internId — simpan penilaian magang oleh pembimbing
+router.post('/api/evaluation/:internId', mentorOrAdminGuard, async (req, res) => {
+    try {
+        const [[intern]] = await pool.query('SELECT id, full_name, mentor_user_id FROM interns WHERE id = ?', [req.params.internId]);
+        if (!intern) return res.status(404).json({ success: false, message: 'Siswa tidak ditemukan' });
+        if (req.session.role !== 'admin' && Number(intern.mentor_user_id) !== Number(req.session.userId)) {
+            return res.status(403).json({ success: false, message: 'Anda bukan pembimbing siswa ini' });
+        }
+
+        const clampScore = (v) => {
+            const n = parseInt(v, 10);
+            if (isNaN(n)) return 0;
+            return Math.min(100, Math.max(0, n));
+        };
+        const sikap               = clampScore(req.body.sikap);
+        const kedisiplinan        = clampScore(req.body.kedisiplinan);
+        const inovasi             = clampScore(req.body.inovasi);
+        const kerjasama           = clampScore(req.body.kerjasama);
+        const keterampilan_teknis = clampScore(req.body.keterampilan_teknis);
+        const notes               = req.body.notes ? String(req.body.notes).trim() : null;
+        const avg_score           = Number(((sikap + kedisiplinan + inovasi + kerjasama + keterampilan_teknis) / 5).toFixed(2));
+        const predicate           = calcPredicate(avg_score);
+
+        await pool.query(
+            `INSERT INTO intern_evaluations
+             (intern_id, evaluator_id, sikap, kedisiplinan, inovasi, kerjasama, keterampilan_teknis, avg_score, predicate, notes)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+             ON DUPLICATE KEY UPDATE
+               evaluator_id = VALUES(evaluator_id),
+               sikap = VALUES(sikap),
+               kedisiplinan = VALUES(kedisiplinan),
+               inovasi = VALUES(inovasi),
+               kerjasama = VALUES(kerjasama),
+               keterampilan_teknis = VALUES(keterampilan_teknis),
+               avg_score = VALUES(avg_score),
+               predicate = VALUES(predicate),
+               notes = VALUES(notes),
+               updated_at = NOW()`,
+            [intern.id, req.session.userId, sikap, kedisiplinan, inovasi, kerjasama, keterampilan_teknis, avg_score, predicate, notes]
+        );
+
+        res.json({
+            success: true,
+            message: `Penilaian ${intern.full_name} disimpan (Rata-rata: ${avg_score} — ${predicate})`,
+            evaluation: { sikap, kedisiplinan, inovasi, kerjasama, keterampilan_teknis, avg_score, predicate, notes }
+        });
+    } catch (e) { res.status(500).json({ success: false, message: e.message }); }
+});
+
 // ═════════════ ADMIN: SERTIFIKAT ═════════════
 
-// GET /interns/certificate/:id — sertifikat siap cetak
-router.get('/certificate/:id', adminGuard, async (req, res) => {
+// GET /interns/certificate/:id — sertifikat siap cetak (admin & pembimbing terkait)
+router.get('/certificate/:id', mentorOrAdminGuard, async (req, res) => {
     try {
         const [[intern]] = await pool.query(
             `SELECT i.*, u.username FROM interns i JOIN users u ON u.id=i.user_id WHERE i.id=?`,
             [req.params.id]);
-        if (!intern) return res.redirect('/interns?err=Siswa magang tidak ditemukan');
+        if (!intern) return res.redirect(req.session.role === 'admin' ? '/interns?err=Siswa magang tidak ditemukan' : '/interns/mentor');
+        if (req.session.role !== 'admin' && Number(intern.mentor_user_id) !== Number(req.session.userId)) {
+            return res.status(403).send('Akses ditolak: Anda bukan pembimbing siswa ini');
+        }
 
         // Statistik kehadiran selama periode
         const [[att]] = await pool.query(
@@ -317,6 +523,8 @@ router.get('/certificate/:id', adminGuard, async (req, res) => {
              FROM attendances WHERE user_id=? AND status!='ditolak'`, [intern.user_id]);
         const [[{log_count}]] = await pool.query(
             'SELECT COUNT(*) as log_count FROM logbooks WHERE user_id=?', [intern.user_id]);
+        const [[evaluation]] = await pool.query(
+            'SELECT * FROM intern_evaluations WHERE intern_id=?', [intern.id]);
 
         const [settingsRows] = await pool.query(
             "SELECT setting_key, setting_value FROM settings WHERE setting_key IN ('company_name','company_logo','company_address','company_phone','cert_director_name','cert_director_title')");
@@ -325,7 +533,7 @@ router.get('/certificate/:id', adminGuard, async (req, res) => {
 
         res.render('intern_certificate', {
             user: req.session, intern,
-            att: att || {}, log_count: log_count || 0, settings,
+            att: att || {}, log_count: log_count || 0, evaluation: evaluation || null, settings,
             currentPage: 'interns'
         });
     } catch (e) { res.status(500).send('Error: ' + e.message); }
@@ -334,22 +542,29 @@ router.get('/certificate/:id', adminGuard, async (req, res) => {
 // ═════════════ SISWA: DASHBOARD MAGANG ═════════════
 
 // GET / — root handler dipakai dua mount point:
-//   /interns  (admin)   → daftar kelola siswa magang
-//   /intern   (siswa)   → dashboard presensi + logbook
+//   /interns  (admin)     → daftar kelola siswa magang
+//   /interns  (teknisi)   → redirect ke /interns/mentor
+//   /intern   (siswa)     → dashboard presensi + logbook
 router.get('/', async (req, res) => {
     if (req.session.role === 'admin') return adminList(req, res);
+    if (req.session.role === 'technician') return res.redirect('/interns/mentor');
     return internDashboard(req, res);
 });
 
 async function adminList(req, res) {
     try {
         const [interns] = await pool.query(`
-            SELECT i.*, u.username, u.role, u.email
+            SELECT i.*, u.username, u.role, u.email,
+                   e.avg_score, e.predicate
             FROM interns i
             JOIN users u ON u.id = i.user_id
+            LEFT JOIN intern_evaluations e ON e.intern_id = i.id
             ORDER BY i.created_at DESC`);
+        const [technicians] = await pool.query(
+            "SELECT id, username, name FROM users WHERE role = 'technician' ORDER BY COALESCE(NULLIF(name,''), username) ASC"
+        );
         res.render('interns_manage', {
-            user: req.session, interns, currentPage: 'interns',
+            user: req.session, interns, technicians, currentPage: 'interns',
             msg: req.query.msg || '', err: req.query.err || ''
         });
     } catch (e) { res.status(500).send('Error: ' + e.message); }

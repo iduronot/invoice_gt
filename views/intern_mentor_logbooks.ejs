@@ -1,0 +1,128 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <%- include('partials/head') %>
+    <style>
+        .badge { display:inline-block; padding:3px 9px; border-radius:20px; font-size:11px; font-weight:700; }
+        .badge-pending { background:rgba(245,158,11,.15); color:#F59E0B; border:1px solid rgba(245,158,11,.3); }
+        .badge-approved { background:rgba(16,185,129,.15); color:#10B981; border:1px solid rgba(16,185,129,.3); }
+        .badge-rejected { background:rgba(239,68,68,.15); color:#EF4444; border:1px solid rgba(239,68,68,.3); }
+    </style>
+</head>
+<body>
+<%- include('partials/sidebar') %>
+<main class="main">
+<%- include('partials/topbar', { title: 'Validasi Logbook Magang' }) %>
+<div class="content">
+    <div class="page-header" style="margin-bottom:20px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;">
+        <div>
+            <h1 class="page-title" style="margin:0;">✅ Validasi Logbook Siswa Bimbingan</h1>
+            <div style="font-size:13px;color:var(--muted);margin-top:4px;">Setujui atau tolak catatan kegiatan harian mahasiswa/siswa magang Anda.</div>
+        </div>
+        <a href="/interns/mentor" class="btn" style="border:1px solid var(--border);background:transparent;color:var(--text);">← Siswa Bimbingan</a>
+    </div>
+
+    <form method="GET" action="/interns/mentor/logbooks" style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:18px;align-items:center;">
+        <input type="month" name="month" value="<%= month %>" class="form-control" style="max-width:170px;color-scheme:dark;">
+        <select name="intern_id" class="form-control" style="max-width:220px;color-scheme:dark;">
+            <option value="">Semua Siswa Bimbingan</option>
+            <% interns.forEach(it => { %>
+                <option value="<%= it.id %>" <%= Number(internId) === Number(it.id) ? 'selected' : '' %>><%= it.full_name %></option>
+            <% }) %>
+        </select>
+        <select name="status" class="form-control" style="max-width:170px;color-scheme:dark;">
+            <option value="all" <%= statusFilter === 'all' ? 'selected' : '' %>>Semua Status</option>
+            <option value="pending" <%= statusFilter === 'pending' ? 'selected' : '' %>>Menunggu Validasi</option>
+            <option value="approved" <%= statusFilter === 'approved' ? 'selected' : '' %>>Disetujui</option>
+            <option value="rejected" <%= statusFilter === 'rejected' ? 'selected' : '' %>>Ditolak</option>
+        </select>
+        <button type="submit" class="btn btn-primary">Filter</button>
+    </form>
+
+    <div class="card">
+        <div style="overflow-x:auto;">
+            <table>
+                <thead>
+                    <tr>
+                        <th>Tanggal</th>
+                        <th>Siswa</th>
+                        <th>Kegiatan</th>
+                        <th>Kendala</th>
+                        <th>Status Validasi</th>
+                        <th>Aksi</th>
+                    </tr>
+                </thead>
+                <tbody>
+                <% if (!logs || logs.length === 0) { %>
+                    <tr><td colspan="6" style="text-align:center;color:var(--muted);padding:40px;">Tidak ada logbook pada filter yang dipilih.</td></tr>
+                <% } else { %>
+                    <% logs.forEach(l => { const st = l.validation_status || 'pending'; %>
+                    <tr id="log-row-<%= l.id %>">
+                        <td style="white-space:nowrap;font-weight:600;">
+                            <%= l.log_date ? new Date(String(l.log_date).slice(0,10)+'T00:00:00').toLocaleDateString('id-ID',{day:'numeric',month:'short',year:'numeric'}) : '-' %>
+                        </td>
+                        <td>
+                            <div style="font-weight:700;"><%= l.full_name %></div>
+                            <div style="font-size:11px;color:var(--muted);"><%= l.school || '-' %></div>
+                        </td>
+                        <td style="max-width:300px;white-space:pre-line;font-size:13px;"><%= l.activities %></td>
+                        <td style="max-width:200px;white-space:pre-line;font-size:12px;color:var(--muted);"><%= l.problems || '-' %></td>
+                        <td>
+                            <% if (st === 'approved') { %>
+                                <span class="badge badge-approved">✓ Disetujui</span>
+                            <% } else if (st === 'rejected') { %>
+                                <span class="badge badge-rejected">✕ Ditolak</span>
+                            <% } else { %>
+                                <span class="badge badge-pending">⏳ Menunggu</span>
+                            <% } %>
+                            <% if (l.validation_note) { %>
+                                <div style="font-size:11px;color:var(--muted);margin-top:4px;font-style:italic;">"<%= l.validation_note %>"</div>
+                            <% } %>
+                            <% if (l.validator_name) { %>
+                                <div style="font-size:10px;color:var(--muted);margin-top:2px;">oleh @<%= l.validator_name %></div>
+                            <% } %>
+                        </td>
+                        <td style="white-space:nowrap;">
+                            <div style="display:flex;gap:6px;flex-wrap:wrap;">
+                                <button type="button" onclick="validateLog(<%= l.id %>, 'approved')"
+                                    style="padding:6px 10px;border-radius:8px;border:1px solid rgba(16,185,129,.35);background:rgba(16,185,129,.14);color:#10B981;font-size:12px;font-weight:600;cursor:pointer;">✓ Setujui</button>
+                                <button type="button" onclick="validateLog(<%= l.id %>, 'rejected')"
+                                    style="padding:6px 10px;border-radius:8px;border:1px solid rgba(239,68,68,.35);background:rgba(239,68,68,.14);color:#EF4444;font-size:12px;font-weight:600;cursor:pointer;">✕ Tolak</button>
+                            </div>
+                        </td>
+                    </tr>
+                    <% }) %>
+                <% } %>
+                </tbody>
+            </table>
+        </div>
+    </div>
+</div>
+</main>
+
+<script>
+async function validateLog(id, status) {
+    const promptMsg = status === 'approved'
+        ? 'Catatan persetujuan (opsional):'
+        : 'Alasan penolakan (opsional):';
+    const note = prompt(promptMsg, '');
+    if (note === null) return;
+    try {
+        const res = await fetch(`/interns/api/logbook/${id}/validate`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ status, note: note.trim() })
+        });
+        const data = await res.json();
+        if (!data.success) {
+            alert(data.message || 'Gagal memvalidasi logbook');
+            return;
+        }
+        location.reload();
+    } catch (e) {
+        alert('Terjadi kesalahan: ' + e.message);
+    }
+}
+</script>
+</body>
+</html>
