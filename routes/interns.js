@@ -574,7 +574,12 @@ async function renderCertificate(req, res, intern) {
 router.get('/certificate', internGuard, async (req, res) => {
     try {
         const [[intern]] = await pool.query(
-            `SELECT i.*, u.username FROM interns i JOIN users u ON u.id=i.user_id WHERE i.user_id=?`,
+            `SELECT i.*, u.username,
+                    COALESCE(NULLIF(TRIM(m.name),''), m.username, i.mentor) AS mentor
+             FROM interns i
+             JOIN users u ON u.id=i.user_id
+             LEFT JOIN users m ON m.id=i.mentor_user_id
+             WHERE i.user_id=?`,
             [req.session.userId]);
         if (!intern) return res.status(404).send('Data magang tidak ditemukan');
         return renderCertificate(req, res, intern);
@@ -585,7 +590,12 @@ router.get('/certificate', internGuard, async (req, res) => {
 router.get('/certificate/:id', mentorOrAdminGuard, async (req, res) => {
     try {
         const [[intern]] = await pool.query(
-            `SELECT i.*, u.username FROM interns i JOIN users u ON u.id=i.user_id WHERE i.id=?`,
+            `SELECT i.*, u.username,
+                    COALESCE(NULLIF(TRIM(m.name),''), m.username, i.mentor) AS mentor
+             FROM interns i
+             JOIN users u ON u.id=i.user_id
+             LEFT JOIN users m ON m.id=i.mentor_user_id
+             WHERE i.id=?`,
             [req.params.id]);
         if (!intern) return res.redirect(req.session.role === 'admin' ? '/interns?err=Siswa magang tidak ditemukan' : '/interns/mentor');
         if (req.session.role !== 'admin' && Number(intern.mentor_user_id) !== Number(req.session.userId)) {

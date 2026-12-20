@@ -2707,13 +2707,33 @@ SESSION_SECRET=${Math.random().toString(36).substring(2, 15)}
     }
   });
 
-  // Admin Profile - GET
+  // User Profile - GET
   app.get('/profile', requireAuth, async (req, res) => {
     try {
-      const [[user]] = await pool.query('SELECT id, username, role, created_at FROM users WHERE id=?', [req.session.userId]);
+      const [[user]] = await pool.query('SELECT id, username, name, phone, email, telegram_id, role, created_at FROM users WHERE id=?', [req.session.userId]);
       res.render('profile', { user: req.session, profile: user, currentPage: 'profile' });
     } catch (e) {
       res.status(500).send(e.message);
+    }
+  });
+
+  // User Profile - Self Update (name, phone, email, telegram_id)
+  app.post('/profile/update', requireAuth, async (req, res) => {
+    try {
+      const name        = String(req.body.name || '').trim() || null;
+      const phone       = String(req.body.phone || '').trim() || null;
+      const email       = String(req.body.email || '').trim() || null;
+      const telegram_id = String(req.body.telegram_id || '').trim() || null;
+      await pool.query(
+        'UPDATE users SET name=?, phone=?, email=?, telegram_id=? WHERE id=?',
+        [name, phone, email, telegram_id, req.session.userId]
+      );
+      if (name) {
+        await pool.query('UPDATE interns SET mentor=? WHERE mentor_user_id=?', [name, req.session.userId]);
+      }
+      res.json({ success: true, message: 'Profil berhasil diperbarui' });
+    } catch (e) {
+      res.status(500).json({ success: false, message: e.message });
     }
   });
 

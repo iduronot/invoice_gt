@@ -328,7 +328,7 @@ router.post('/api/test-ai-agent', async (req, res) => {
 // GET - List users
 router.get('/api/users', async (req, res) => {
     try {
-        const [rows] = await pool.query("SELECT id, username, role, telegram_id, phone, email, created_at FROM users WHERE role IN ('admin','technician') ORDER BY created_at DESC");
+        const [rows] = await pool.query("SELECT id, username, name, role, telegram_id, phone, email, created_at FROM users WHERE role IN ('admin','technician') ORDER BY created_at DESC");
         res.json({ success: true, data: rows });
     } catch (e) {
         res.status(500).json({ success: false, message: e.message });
@@ -337,12 +337,12 @@ router.get('/api/users', async (req, res) => {
 
 // POST - Add user
 router.post('/api/users', async (req, res) => {
-    const { username, password, role, telegram_id, phone, email } = req.body;
+    const { username, name, password, role, telegram_id, phone, email } = req.body;
     try {
         const bcrypt = require('bcryptjs');
         const hashed = await bcrypt.hash(password, 10);
-        await pool.query('INSERT INTO users (username, password, role, telegram_id, phone, email) VALUES (?,?,?,?,?,?)',
-            [username, hashed, role||'admin', telegram_id||null, phone||null, email||null]);
+        await pool.query('INSERT INTO users (username, name, password, role, telegram_id, phone, email) VALUES (?,?,?,?,?,?,?)',
+            [username, (name || '').trim() || null, hashed, role||'admin', telegram_id||null, phone||null, email||null]);
         res.json({ success: true, message: 'User berhasil ditambahkan' });
     } catch (e) {
         res.status(500).json({ success: false, message: e.message });
@@ -365,15 +365,16 @@ router.delete('/api/users/:id', async (req, res) => {
 // PUT - Edit user
 router.put('/api/users/:id', async (req, res) => {
     try {
-        const { username, role, telegram_id, phone, email, password } = req.body;
+        const { username, name, role, telegram_id, phone, email, password } = req.body;
+        const cleanName = (name || '').trim() || null;
         if (password && password.trim()) {
             const bcrypt = require('bcryptjs');
             const hashed = await bcrypt.hash(password, 10);
-            await pool.query('UPDATE users SET username=?, role=?, telegram_id=?, phone=?, email=?, password=? WHERE id=?',
-                [username, role, telegram_id||null, phone||null, email||null, hashed, req.params.id]);
+            await pool.query('UPDATE users SET username=?, name=?, role=?, telegram_id=?, phone=?, email=?, password=? WHERE id=?',
+                [username, cleanName, role, telegram_id||null, phone||null, email||null, hashed, req.params.id]);
         } else {
-            await pool.query('UPDATE users SET username=?, role=?, telegram_id=?, phone=?, email=? WHERE id=?',
-                [username, role, telegram_id||null, phone||null, email||null, req.params.id]);
+            await pool.query('UPDATE users SET username=?, name=?, role=?, telegram_id=?, phone=?, email=? WHERE id=?',
+                [username, cleanName, role, telegram_id||null, phone||null, email||null, req.params.id]);
         }
         res.json({ success: true, message: 'User berhasil diperbarui' });
     } catch (e) {
