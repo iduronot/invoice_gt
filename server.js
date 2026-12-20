@@ -2558,14 +2558,24 @@ SESSION_SECRET=${Math.random().toString(36).substring(2, 15)}
       const vParams = s.acs_vparams ? s.acs_vparams.split(/\r?\n/).filter(p => p.trim()) : [];
 
       let projection = '_id,_lastInform,_deviceId._Manufacturer,_deviceId._ProductClass,_deviceId._SerialNumber';
+      const pppoePaths = [
+        s.acs_path_pppoe,
+        'InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1.WANPPPConnection.1.Username',
+        'InternetGatewayDevice.WANDevice.1.WANConnectionDevice.2.WANPPPConnection.1.Username',
+        'InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1.WANPPPConnection.2.Username',
+        'VirtualParameters.PPPoEUser',
+        'VirtualParameters.pppUsername',
+        'InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1.WANIPConnection.1.Username'
+      ].filter(Boolean);
       const commonPaths = [
-        s.acs_path_pppoe || 'VirtualParameters.PPPoEUser',
+        ...pppoePaths,
         s.acs_path_ip    || 'VirtualParameters.IPAddress',
-        'InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1.WANIPConnection.1.Username',
+        'InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1.WANPPPConnection.1.ExternalIPAddress',
         'InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1.WANIPConnection.1.ExternalIPAddress'
       ];
       projection += ',' + [...new Set(commonPaths)].join(',');
       if (vParams.length > 0) projection += ',' + vParams.join(',');
+      const isIPv4 = (v) => /^(\d{1,3}\.){3}\d{1,3}$/.test(String(v || '').trim());
 
       const getVal = (d, path) => {
         if (!path) return null;
@@ -2607,12 +2617,20 @@ SESSION_SECRET=${Math.random().toString(36).substring(2, 15)}
         const productClass= (d._deviceId && d._deviceId._ProductClass)  ? d._deviceId._ProductClass  : 'ONT';
         const lastInform  = d._lastInform ? new Date(d._lastInform) : null;
         const isOnline    = lastInform ? (Date.now() - lastInform.getTime() < acsThresholdMs) : false;
-        const pppoeUser   = getVal(d, s.acs_path_pppoe)
-                         || getVal(d, 'VirtualParameters.PPPoEUser')
-                         || getVal(d, 'InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1.WANIPConnection.1.Username')
-                         || null;
+        let pppoeUser = null;
+        let pppoeFallback = null;
+        for (const p of [...new Set(pppoePaths)]) {
+          const v = getVal(d, p);
+          if (v !== null && v !== undefined && String(v).trim() !== '') {
+            const sVal = String(v).trim();
+            if (!isIPv4(sVal)) { pppoeUser = sVal; break; }
+            if (!pppoeFallback) pppoeFallback = sVal;
+          }
+        }
+        if (!pppoeUser) pppoeUser = pppoeFallback;
         const ipAddress   = getVal(d, s.acs_path_ip)
                          || getVal(d, 'VirtualParameters.IPAddress')
+                         || getVal(d, 'InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1.WANPPPConnection.1.ExternalIPAddress')
                          || getVal(d, 'InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1.WANIPConnection.1.ExternalIPAddress')
                          || null;
 

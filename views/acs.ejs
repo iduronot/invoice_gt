@@ -378,12 +378,14 @@
             </div>
             <div class="table-container">
                 <table>
+                    <% const _extraVParams = (vParams || []).filter(p => p.toLowerCase() !== 'virtualparameters.userconnected'); %>
                     <thead>
                         <tr>
                             <th>Device Info</th>
                             <th>Credentials</th>
                             <th>Network</th>
-                            <% vParams.forEach(p => { %>
+                            <th>User Konek</th>
+                            <% _extraVParams.forEach(p => { %>
                             <th><%= p.split('.').pop() %></th>
                             <% }); %>
                             <th>Activity</th>
@@ -414,9 +416,19 @@
                                     <span style="font-size:11px; color:var(--muted)">WAN IP</span>
                                 </div>
                             </td>
-                            <% vParams.forEach(p => { %>
                             <td>
-                                <span style="font-family:monospace; font-weight:600; color:var(--primary)"><%= d.vparams[p] || '-' %></span>
+                                <% const _uc = (d.user_connected !== undefined && d.user_connected !== null && String(d.user_connected).trim() !== '') ? d.user_connected : (d.vparams && d.vparams['VirtualParameters.userconnected'] !== undefined ? d.vparams['VirtualParameters.userconnected'] : null); %>
+                                <% if (_uc !== null && _uc !== '') { %>
+                                    <span style="display:inline-flex;align-items:center;gap:5px;padding:3px 10px;border-radius:12px;font-size:12px;font-weight:700;background:<%= Number(_uc) > 0 ? 'rgba(59,130,246,.14)' : 'rgba(148,163,184,.12)' %>;color:<%= Number(_uc) > 0 ? '#60A5FA' : 'var(--muted)' %>;">
+                                        <i class="fas fa-users"></i> <%= _uc %>
+                                    </span>
+                                <% } else { %>
+                                    <span style="color:var(--muted);">-</span>
+                                <% } %>
+                            </td>
+                            <% _extraVParams.forEach(p => { %>
+                            <td>
+                                <span style="font-family:monospace; font-weight:600; color:var(--primary)"><%= (d.vparams[p] !== undefined && d.vparams[p] !== null && d.vparams[p] !== '') ? d.vparams[p] : '-' %></span>
                             </td>
                             <% }); %>
                             <td>
@@ -462,7 +474,7 @@
                         <% }); %>
                     <% } else { %>
                         <tr>
-                            <td colspan="<%= 6 + vParams.length %>" style="text-align:center; padding:80px 20px">
+                            <td colspan="<%= 7 + _extraVParams.length %>" style="text-align:center; padding:80px 20px">
                                 <div style="display:flex; flex-direction:column; align-items:center; gap:16px">
                                     <div style="width:80px; height:80px; border-radius:50%; background:var(--input-bg); display:flex; align-items:center; justify-content:center; font-size:32px; color:var(--muted)">
                                         <i class="fas fa-satellite-dish"></i>
@@ -809,7 +821,7 @@ function showToast(msg, type) {
 (function() {
     const _acsSearch = <%- JSON.stringify(typeof search !== 'undefined' ? search : '') %>;
     const _acsStatus = <%- JSON.stringify(typeof status !== 'undefined' ? status : '') %>;
-    const _acsVParams = <%- JSON.stringify(vParams || []) %>;
+    const _acsVParams = <%- JSON.stringify((vParams || []).filter(p => p.toLowerCase() !== 'virtualparameters.userconnected')) %>;
     const _acsPage   = <%= (typeof pagination !== 'undefined' && pagination.page) ? pagination.page : 1 %>;
     const _acsPages  = <%= (typeof pagination !== 'undefined' && pagination.totalPages) ? pagination.totalPages : 1 %>;
     const _acsTotal  = <%= (typeof pagination !== 'undefined' && pagination.total) ? pagination.total : (devices ? devices.length : 0) %>;
@@ -829,8 +841,15 @@ function showToast(msg, type) {
         },
         renderRow: (d) => {
             const esc = window.escapeHtml;
+            const ucVal = (d.user_connected !== undefined && d.user_connected !== null && String(d.user_connected).trim() !== '')
+                ? String(d.user_connected).trim()
+                : (d.vparams && d.vparams['VirtualParameters.userconnected'] !== undefined && d.vparams['VirtualParameters.userconnected'] !== null
+                    ? String(d.vparams['VirtualParameters.userconnected']).trim() : null);
+            const ucCell = (ucVal !== null && ucVal !== '')
+                ? `<td><span style="display:inline-flex;align-items:center;gap:5px;padding:3px 10px;border-radius:12px;font-size:12px;font-weight:700;background:${Number(ucVal)>0?'rgba(59,130,246,.14)':'rgba(148,163,184,.12)'};color:${Number(ucVal)>0?'#60A5FA':'var(--muted)'};"><i class="fas fa-users"></i> ${esc(ucVal)}</span></td>`
+                : '<td><span style="color:var(--muted);">-</span></td>';
             const vparamCells = _acsVParams.map(p =>
-                `<td><span style="font-family:monospace;font-weight:600;color:var(--primary)">${esc((d.vparams && d.vparams[p]) || '-')}</span></td>`
+                `<td><span style="font-family:monospace;font-weight:600;color:var(--primary)">${esc((d.vparams && d.vparams[p] !== undefined && d.vparams[p] !== null && d.vparams[p] !== '') ? d.vparams[p] : '-')}</span></td>`
             ).join('');
             const informTime = d.last_inform ? new Date(d.last_inform).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' }) : '-';
             const informDate = d.last_inform ? new Date(d.last_inform).toLocaleDateString('id-ID') : 'Never';
@@ -841,6 +860,7 @@ function showToast(msg, type) {
                 <td><div style="display:flex;flex-direction:column;gap:4px"><span class="sn-code">${esc(d.sn)}</span><span style="font-weight:700;font-size:13px">${esc(d.product_class || d.manufacturer)}</span><span style="font-size:11px;color:var(--muted)">${esc(d.manufacturer)}</span></div></td>
                 <td><div class="pppoe-badge"><i class="fas fa-user-circle" style="margin-right:6px;color:var(--muted)"></i>${esc(d.pppoe_user)}</div></td>
                 <td><div style="display:flex;flex-direction:column;gap:2px"><span style="font-family:monospace;font-weight:600">${esc(d.ip_address)}</span><span style="font-size:11px;color:var(--muted)">WAN IP</span></div></td>
+                ${ucCell}
                 ${vparamCells}
                 <td><div style="display:flex;flex-direction:column;gap:2px"><span style="font-size:13px;font-weight:500">${esc(informTime)}</span><span style="font-size:11px;color:var(--muted)">${esc(informDate)}</span></div></td>
                 <td>${badge}</td>

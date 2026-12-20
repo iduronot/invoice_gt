@@ -41,14 +41,27 @@ async function fetchACSDevices(s, forceRefresh = false) {
     let acsOnline = false;
     try {
         let projection = '_id,_lastInform,_deviceId._Manufacturer,_deviceId._ProductClass,_deviceId._SerialNumber';
+        const pppoePaths = [
+            s.acs_path_pppoe,
+            'InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1.WANPPPConnection.1.Username',
+            'InternetGatewayDevice.WANDevice.1.WANConnectionDevice.2.WANPPPConnection.1.Username',
+            'InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1.WANPPPConnection.2.Username',
+            'VirtualParameters.PPPoEUser',
+            'VirtualParameters.pppUsername',
+            'InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1.WANIPConnection.1.Username'
+        ].filter(Boolean);
         const commonPaths = [
-            s.acs_path_pppoe || 'VirtualParameters.PPPoEUser',
+            ...pppoePaths,
             s.acs_path_ip || 'VirtualParameters.IPAddress',
-            'InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1.WANIPConnection.1.Username',
+            'VirtualParameters.userconnected',
+            'InternetGatewayDevice.LANDevice.1.Hosts.HostNumberOfEntries',
+            'InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1.WANPPPConnection.1.ExternalIPAddress',
             'InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1.WANIPConnection.1.ExternalIPAddress'
         ];
         projection += ',' + [...new Set(commonPaths)].join(',');
         if (vParams.length > 0) projection += ',' + vParams.join(',');
+
+        const isIPv4 = (v) => /^(\d{1,3}\.){3}\d{1,3}$/.test(String(v || '').trim());
 
         const response = await axios.get(`${s.acs_url}/devices`, {
             ...getAxiosConfig(s),
@@ -66,6 +79,20 @@ async function fetchACSDevices(s, forceRefresh = false) {
                     }
                     return (val && typeof val === 'object' && '_value' in val) ? val._value : val;
                 };
+                // Prioritaskan username PPPoE asli (bukan string IP)
+                let pppoeUser = null;
+                let pppoeFallback = null;
+                for (const p of [...new Set(pppoePaths)]) {
+                    const v = getVal(p);
+                    if (v !== null && v !== undefined && String(v).trim() !== '') {
+                        const sVal = String(v).trim();
+                        if (!isIPv4(sVal)) { pppoeUser = sVal; break; }
+                        if (!pppoeFallback) pppoeFallback = sVal;
+                    }
+                }
+                if (!pppoeUser) pppoeUser = pppoeFallback;
+
+                const ucRaw = getVal('VirtualParameters.userconnected') ?? getVal('InternetGatewayDevice.LANDevice.1.Hosts.HostNumberOfEntries');
                 const device = {
                     id: d._id,
                     sn: (d._deviceId && d._deviceId._SerialNumber) ? d._deviceId._SerialNumber : d._id,
@@ -73,8 +100,9 @@ async function fetchACSDevices(s, forceRefresh = false) {
                     product_class: (d._deviceId && d._deviceId._ProductClass) ? d._deviceId._ProductClass : 'ONT',
                     last_inform: d._lastInform || null,
                     isOnline: d._lastInform ? (Date.now() - new Date(d._lastInform).getTime() < acsThresholdMs) : false,
-                    pppoe_user: getVal(s.acs_path_pppoe) || getVal('VirtualParameters.PPPoEUser') || getVal('InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1.WANIPConnection.1.Username') || '-',
-                    ip_address: getVal(s.acs_path_ip) || getVal('VirtualParameters.IPAddress') || getVal('InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1.WANIPConnection.1.ExternalIPAddress') || '-',
+                    pppoe_user: pppoeUser || '-',
+                    ip_address: getVal(s.acs_path_ip) || getVal('VirtualParameters.IPAddress') || getVal('InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1.WANPPPConnection.1.ExternalIPAddress') || getVal('InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1.WANIPConnection.1.ExternalIPAddress') || '-',
+                    user_connected: (ucRaw !== null && ucRaw !== undefined && String(ucRaw).trim() !== '') ? String(ucRaw).trim() : null,
                     vparams: {}
                 };
                 vParams.forEach(p => { device.vparams[p] = getVal(p); });
