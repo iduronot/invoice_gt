@@ -99,7 +99,11 @@
                     <td><span class="badge badge-<%= it.status %>"><%= it.status === 'active' ? 'Aktif' : 'Selesai' %></span></td>
                     <td style="white-space:nowrap;">
                         <a href="/interns/detail/<%= it.id %>" class="btn-act" title="Lihat detail">👁️</a>
-                        <a href="/interns/certificate/<%= it.id %>" class="btn-act cert" target="_blank" title="Cetak sertifikat">📜</a>
+                        <% if (it.status === 'finished') { %>
+                            <a href="/interns/certificate/<%= it.id %>" class="btn-act cert" target="_blank" title="Cetak sertifikat">📜</a>
+                        <% } else { %>
+                            <span class="btn-act" style="opacity:.4;cursor:not-allowed;" title="Tersedia setelah pembimbing mengisi nilai & mengakhiri periode magang">🔒</span>
+                        <% } %>
                         <button class="btn-act" onclick='openEditModal(<%- JSON.stringify(it) %>)' title="Edit">✏️</button>
                         <button class="btn-act del" onclick="delIntern(<%= it.id %>, '<%= it.full_name.replace(/'/g, "\\'") %>')" title="Hapus">🗑️</button>
                     </td>

@@ -215,7 +215,7 @@
 
 <div class="no-print">
     <button class="btn-print" onclick="window.print()">🖨️ Cetak / Simpan PDF</button>
-    <button class="btn-back" onclick="location.href='/interns'">← Kembali</button>
+    <button class="btn-back" onclick="location.href='<%= typeof backUrl !== 'undefined' ? backUrl : '/interns' %>'">← Kembali</button>
 </div>
 
 <div class="certificate">

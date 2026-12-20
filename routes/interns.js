@@ -502,9 +502,86 @@ router.post('/api/evaluation/:internId', mentorOrAdminGuard, async (req, res) =>
     } catch (e) { res.status(500).json({ success: false, message: e.message }); }
 });
 
-// ═════════════ ADMIN: SERTIFIKAT ═════════════
+// POST /interns/api/:id/finish — akhiri periode magang (hanya jika sudah dinilai)
+router.post('/api/:id/finish', mentorOrAdminGuard, async (req, res) => {
+    try {
+        const [[intern]] = await pool.query('SELECT id, full_name, status, end_date, mentor_user_id FROM interns WHERE id = ?', [req.params.id]);
+        if (!intern) return res.status(404).json({ success: false, message: 'Siswa magang tidak ditemukan' });
+        if (req.session.role !== 'admin' && Number(intern.mentor_user_id) !== Number(req.session.userId)) {
+            return res.status(403).json({ success: false, message: 'Anda bukan pembimbing siswa ini' });
+        }
 
-// GET /interns/certificate/:id — sertifikat siap cetak (admin & pembimbing terkait)
+        const [[evaluation]] = await pool.query('SELECT id FROM intern_evaluations WHERE intern_id = ?', [intern.id]);
+        if (!evaluation) {
+            return res.status(400).json({
+                success: false,
+                message: 'Harap isi penilaian terlebih dahulu sebelum mengakhiri periode magang.'
+            });
+        }
+
+        const todayWib = new Date(Date.now() + 7*3600e3).toISOString().split('T')[0];
+        await pool.query(
+            "UPDATE interns SET status = 'finished', end_date = COALESCE(end_date, ?) WHERE id = ?",
+            [todayWib, intern.id]
+        );
+
+        res.json({
+            success: true,
+            message: `Periode magang ${intern.full_name} telah diakhiri. Sertifikat kini dapat diunduh.`
+        });
+    } catch (e) { res.status(500).json({ success: false, message: e.message }); }
+});
+
+// ═════════════ ADMIN & PEMBIMBING: SERTIFIKAT ═════════════
+
+// Helper render sertifikat
+async function renderCertificate(req, res, intern) {
+    if (intern.status !== 'finished') {
+        return res.status(403).send(
+            '<div style="font-family:sans-serif;max-width:520px;margin:80px auto;text-align:center;padding:32px;border:1px solid #e2e8f0;border-radius:16px;">'
+            + '<h2 style="margin-top:0;">🔒 Sertifikat Belum Tersedia</h2>'
+            + '<p style="color:#475569;line-height:1.6;">Sertifikat hanya dapat diunduh setelah pembimbing mengisi nilai dan menekan tombol <b>Periode Magang Berakhir</b>.</p>'
+            + '<button onclick="history.back()" style="margin-top:12px;padding:10px 20px;border:none;border-radius:8px;background:#2563EB;color:#fff;font-weight:600;cursor:pointer;">← Kembali</button>'
+            + '</div>'
+        );
+    }
+
+    const [[att]] = await pool.query(
+        `SELECT COUNT(*) as total,
+                SUM(status='hadir') as hadir,
+                SUM(status='terlambat') as terlambat
+         FROM attendances WHERE user_id=? AND status!='ditolak'`, [intern.user_id]);
+    const [[{log_count}]] = await pool.query(
+        'SELECT COUNT(*) as log_count FROM logbooks WHERE user_id=?', [intern.user_id]);
+    const [[evaluation]] = await pool.query(
+        'SELECT * FROM intern_evaluations WHERE intern_id=?', [intern.id]);
+
+    const [settingsRows] = await pool.query(
+        "SELECT setting_key, setting_value FROM settings WHERE setting_key IN ('company_name','company_logo','company_address','company_phone','cert_director_name','cert_director_title')");
+    const settings = {};
+    settingsRows.forEach(s => settings[s.setting_key] = s.setting_value);
+
+    const backUrl = req.session.role === 'intern' ? '/intern' : (req.session.role === 'technician' ? '/interns/mentor' : '/interns');
+    res.render('intern_certificate', {
+        user: req.session, intern,
+        att: att || {}, log_count: log_count || 0, evaluation: evaluation || null, settings,
+        backUrl,
+        currentPage: 'interns'
+    });
+}
+
+// GET /intern/certificate — download sertifikat oleh siswa sendiri (hanya setelah finished)
+router.get('/certificate', internGuard, async (req, res) => {
+    try {
+        const [[intern]] = await pool.query(
+            `SELECT i.*, u.username FROM interns i JOIN users u ON u.id=i.user_id WHERE i.user_id=?`,
+            [req.session.userId]);
+        if (!intern) return res.status(404).send('Data magang tidak ditemukan');
+        return renderCertificate(req, res, intern);
+    } catch (e) { res.status(500).send('Error: ' + e.message); }
+});
+
+// GET /interns/certificate/:id — sertifikat siap cetak (admin & pembimbing terkait, hanya setelah finished)
 router.get('/certificate/:id', mentorOrAdminGuard, async (req, res) => {
     try {
         const [[intern]] = await pool.query(
@@ -514,28 +591,7 @@ router.get('/certificate/:id', mentorOrAdminGuard, async (req, res) => {
         if (req.session.role !== 'admin' && Number(intern.mentor_user_id) !== Number(req.session.userId)) {
             return res.status(403).send('Akses ditolak: Anda bukan pembimbing siswa ini');
         }
-
-        // Statistik kehadiran selama periode
-        const [[att]] = await pool.query(
-            `SELECT COUNT(*) as total,
-                    SUM(status='hadir') as hadir,
-                    SUM(status='terlambat') as terlambat
-             FROM attendances WHERE user_id=? AND status!='ditolak'`, [intern.user_id]);
-        const [[{log_count}]] = await pool.query(
-            'SELECT COUNT(*) as log_count FROM logbooks WHERE user_id=?', [intern.user_id]);
-        const [[evaluation]] = await pool.query(
-            'SELECT * FROM intern_evaluations WHERE intern_id=?', [intern.id]);
-
-        const [settingsRows] = await pool.query(
-            "SELECT setting_key, setting_value FROM settings WHERE setting_key IN ('company_name','company_logo','company_address','company_phone','cert_director_name','cert_director_title')");
-        const settings = {};
-        settingsRows.forEach(s => settings[s.setting_key] = s.setting_value);
-
-        res.render('intern_certificate', {
-            user: req.session, intern,
-            att: att || {}, log_count: log_count || 0, evaluation: evaluation || null, settings,
-            currentPage: 'interns'
-        });
+        return renderCertificate(req, res, intern);
     } catch (e) { res.status(500).send('Error: ' + e.message); }
 });
 
@@ -600,6 +656,10 @@ async function internDashboard(req, res) {
         const [[{logTotal}]] = await pool.query(
             'SELECT COUNT(*) as logTotal FROM logbooks WHERE user_id=?', [userId]);
 
+        const [[evaluation]] = intern
+            ? await pool.query('SELECT * FROM intern_evaluations WHERE intern_id=?', [intern.id])
+            : [[null]];
+
         // Setting presensi
         const [cfgRows] = await pool.query(
             "SELECT setting_key, setting_value FROM settings WHERE setting_key IN ('map_center_lat','map_center_lng','attendance_radius','attendance_late_time')");
@@ -608,6 +668,7 @@ async function internDashboard(req, res) {
 
         res.render('intern_dashboard', {
             user: req.session, intern: intern || {},
+            evaluation: evaluation || null,
             today, month, todayAttendance, todayLog, logs,
             attStats: attStats || {}, logTotal: logTotal || 0,
             cfg, currentPage: 'intern'
