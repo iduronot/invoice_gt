@@ -2181,7 +2181,7 @@ SESSION_SECRET=${Math.random().toString(36).substring(2, 15)}
   // Catatan: state anti-spam OLT alert sekarang di DB (olt_alert_state),
   // didefinisikan bersama cron lock di atas — tahan restart & antar-instance.
 
-  // Kirim notifikasi Telegram untuk alert OLT offline
+  // Kirim notifikasi Telegram untuk alert OLT offline ke grup DAN semua personal admin/teknisi unik
   async function sendOltTelegram(text) {
     try {
       const [rows] = await pool.query(
@@ -2189,12 +2189,38 @@ SESSION_SECRET=${Math.random().toString(36).substring(2, 15)}
       );
       const s = {};
       rows.forEach(r => { s[r.setting_key] = r.setting_value; });
-      const token   = s.telegram_bot_token;
-      const chat_id = s.monitor_telegram_chat || s.telegram_chat_id;
-      if (!token || !chat_id) { console.warn('[OLT Alert] Token/Chat ID belum dikonfigurasi'); return false; }
+      const token = s.telegram_bot_token;
+      if (!token) { console.warn('[OLT Alert] Token Telegram belum dikonfigurasi'); return false; }
+
+      // Kumpulkan semua target chat_id unik (grup + fallback + personal admin/teknisi)
+      const targets = new Set();
+      if (s.monitor_telegram_chat && s.monitor_telegram_chat.trim()) targets.add(s.monitor_telegram_chat.trim());
+      if (s.telegram_chat_id && s.telegram_chat_id.trim()) targets.add(s.telegram_chat_id.trim());
+
+      const [users] = await pool.query(
+        "SELECT DISTINCT TRIM(telegram_id) AS telegram_id FROM users WHERE role IN ('admin','technician') AND telegram_id IS NOT NULL AND TRIM(telegram_id) != ''"
+      );
+      users.forEach(u => { if (u.telegram_id) targets.add(u.telegram_id); });
+
+      if (targets.size === 0) {
+        console.warn('[OLT Alert] Tidak ada Chat ID Telegram (grup/personal) yang dikonfigurasi');
+        return false;
+      }
+
       const axios = require('axios');
-      await axios.post(`https://api.telegram.org/bot${token}/sendMessage`, { chat_id, text, parse_mode: 'HTML' });
-      return true;
+      let sent = 0;
+      const targetList = Array.from(targets);
+      for (let i = 0; i < targetList.length; i++) {
+        const chat_id = targetList[i];
+        try {
+          await axios.post(`https://api.telegram.org/bot${token}/sendMessage`, { chat_id, text, parse_mode: 'HTML' });
+          sent++;
+        } catch (err) {
+          console.error(`[OLT Alert] Gagal kirim Telegram ke ${chat_id}:`, err.message);
+        }
+        if (i < targetList.length - 1) await new Promise(r => setTimeout(r, 250));
+      }
+      return sent > 0;
     } catch (e) {
       console.error('[OLT Alert] Gagal kirim Telegram:', e.message);
       return false;
@@ -2269,6 +2295,7 @@ SESSION_SECRET=${Math.random().toString(36).substring(2, 15)}
             await sendOltTelegram(msg);
             await sendOltWhatsApp(msg);
             console.log(`[OLT Alert] 🔴 "${olt.name}" — ${down} offline (>= ${threshold}), notifikasi terkirim`);
+            await new Promise(r => setTimeout(r, 400));
           } else if (curr === 'ok' && prev === 'alert') {
             const msg = `✅ <b>NORMAL — OLT Offline Berkurang</b>\n\n`
               + `📡 <b>OLT:</b> ${olt.name}\n`
@@ -2280,6 +2307,7 @@ SESSION_SECRET=${Math.random().toString(36).substring(2, 15)}
             await sendOltTelegram(msg);
             await sendOltWhatsApp(msg);
             console.log(`[OLT Alert] ✅ "${olt.name}" — pulih (${down} offline < ${threshold}), notifikasi terkirim`);
+            await new Promise(r => setTimeout(r, 400));
           }
           await setOltAlertState('olt_' + olt.id, curr);
         }
