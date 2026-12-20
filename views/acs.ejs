@@ -332,9 +332,10 @@
         </div>
         <% } %>
 
-        <% 
-            const onlineCount = devices.filter(d => d.isOnline).length;
-            const offlineCount = devices.length - onlineCount;
+        <%
+            const _totalDevices = (typeof totalDevices !== 'undefined') ? totalDevices : devices.length;
+            const _onlineCount  = (typeof onlineCount !== 'undefined')  ? onlineCount  : devices.filter(d => d.isOnline).length;
+            const _offlineCount = (typeof offlineCount !== 'undefined') ? offlineCount : (_totalDevices - _onlineCount);
         %>
 
         <div class="stats-grid">
@@ -344,7 +345,7 @@
                 </div>
                 <div class="stat-info">
                     <h3>Total Devices</h3>
-                    <p><%= devices.length %></p>
+                    <p><%= _totalDevices %></p>
                 </div>
             </div>
             <div class="stat-card">
@@ -353,7 +354,7 @@
                 </div>
                 <div class="stat-info">
                     <h3>Online</h3>
-                    <p><%= onlineCount %></p>
+                    <p><%= _onlineCount %></p>
                 </div>
             </div>
             <div class="stat-card">
@@ -362,7 +363,7 @@
                 </div>
                 <div class="stat-info">
                     <h3>Offline</h3>
-                    <p><%= offlineCount %></p>
+                    <p><%= _offlineCount %></p>
                 </div>
             </div>
         </div>
