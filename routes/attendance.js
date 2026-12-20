@@ -63,6 +63,19 @@ router.post('/api/checkin', async (req, res) => {
         const today   = new Date(Date.now() + 7*60*60*1000).toISOString().split('T')[0];
         const { lat, lng, device_info } = req.body;
 
+        // Siswa magang hanya bisa presensi jika memiliki periode magang aktif
+        if (req.session.role === 'intern') {
+            const [[activePeriod]] = await pool.query(
+                "SELECT id FROM interns WHERE user_id=? AND status='active' LIMIT 1", [userId]
+            );
+            if (!activePeriod) {
+                return res.status(403).json({
+                    success: false,
+                    message: 'Tidak ada periode magang aktif. Presensi sudah ditutup, Anda hanya dapat melihat riwayat presensi sebelumnya.'
+                });
+            }
+        }
+
         // Cek sudah presensi?
         const [[existing]] = await pool.query(
             'SELECT id FROM attendances WHERE user_id=? AND date=?', [userId, today]);

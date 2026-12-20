@@ -408,6 +408,64 @@ router.get('/mentor', mentorOrAdminGuard, async (req, res) => {
     } catch (e) { res.status(500).send('Error: ' + e.message); }
 });
 
+// GET /interns/mentor/attendance — rekap presensi siswa bimbingan
+router.get('/mentor/attendance', mentorOrAdminGuard, async (req, res) => {
+    try {
+        const isAdmin = req.session.role === 'admin';
+        const month = req.query.month || new Date(Date.now() + 7*3600e3).toISOString().slice(0, 7);
+        const internId = req.query.intern_id ? parseInt(req.query.intern_id, 10) : '';
+
+        const internWhere = isAdmin ? '' : 'WHERE mentor_user_id = ?';
+        const internParams = isAdmin ? [] : [req.session.userId];
+        const [interns] = await pool.query(
+            `SELECT id, user_id, full_name, school, major FROM interns ${internWhere} ORDER BY full_name ASC`,
+            internParams
+        );
+
+        const conds = ["DATE_FORMAT(a.date, '%Y-%m') = ?"];
+        const params = [month];
+        if (!isAdmin) {
+            conds.push('i.mentor_user_id = ?');
+            params.push(req.session.userId);
+        }
+        if (internId) {
+            conds.push('i.id = ?');
+            params.push(internId);
+        }
+
+        const [records] = await pool.query(`
+            SELECT a.*, i.id AS intern_id, i.full_name, i.school
+            FROM attendances a
+            JOIN interns i ON i.user_id = a.user_id
+            WHERE ${conds.join(' AND ')}
+            ORDER BY a.date DESC, i.full_name ASC
+        `, params);
+
+        const [summary] = await pool.query(`
+            SELECT i.id AS intern_id, i.full_name, i.school,
+                   COUNT(a.id) AS total,
+                   SUM(a.status='hadir') AS hadir,
+                   SUM(a.status='terlambat') AS terlambat,
+                   SUM(a.status='ditolak') AS ditolak
+            FROM interns i
+            LEFT JOIN attendances a ON a.user_id = i.user_id AND DATE_FORMAT(a.date, '%Y-%m') = ?
+            ${isAdmin ? (internId ? 'WHERE i.id = ?' : '') : (internId ? 'WHERE i.mentor_user_id = ? AND i.id = ?' : 'WHERE i.mentor_user_id = ?')}
+            GROUP BY i.id, i.full_name, i.school
+            ORDER BY i.full_name ASC
+        `, isAdmin ? (internId ? [month, internId] : [month]) : (internId ? [month, req.session.userId, internId] : [month, req.session.userId]));
+
+        res.render('intern_mentor_attendance', {
+            user: req.session,
+            interns,
+            records,
+            summary,
+            month,
+            internId,
+            currentPage: 'intern_mentor_attendance'
+        });
+    } catch (e) { res.status(500).send('Error: ' + e.message); }
+});
+
 // GET /interns/mentor/logbooks — halaman validasi logbook siswa bimbingan
 router.get('/mentor/logbooks', mentorOrAdminGuard, async (req, res) => {
     try {
@@ -722,8 +780,11 @@ async function internDashboard(req, res) {
         const [[todayAttendance]] = await pool.query(
             'SELECT * FROM attendances WHERE user_id=? AND date=?', [userId, today]);
 
-        // Logbook bulan ini
-        const month = wibNow.toISOString().slice(0,7);
+        // Logbook bulan dipilih (default bulan ini)
+        const month = (req.query.month && /^\d{4}-\d{2}$/.test(req.query.month))
+            ? req.query.month
+            : wibNow.toISOString().slice(0,7);
+        const hasActivePeriod = allPeriods.some(p => p.status === 'active');
         const [logs] = await pool.query(
             `SELECT * FROM logbooks WHERE user_id=? AND DATE_FORMAT(log_date,'%Y-%m')=?
              ORDER BY log_date DESC`, [userId, month]);
@@ -752,6 +813,7 @@ async function internDashboard(req, res) {
         res.render('intern_dashboard', {
             user: req.session, intern: intern || {},
             allPeriods,
+            hasActivePeriod,
             evaluation: evaluation || null,
             today, month, todayAttendance, todayLog, logs,
             attStats: attStats || {}, logTotal: logTotal || 0,
@@ -760,10 +822,24 @@ async function internDashboard(req, res) {
     } catch (e) { res.status(500).send('Error: ' + e.message); }
 }
 
+async function hasActiveInternPeriod(userId) {
+    const [[row]] = await pool.query(
+        "SELECT id FROM interns WHERE user_id=? AND status='active' LIMIT 1",
+        [userId]
+    );
+    return !!row;
+}
+
 // POST /intern/api/logbook — simpan logbook hari ini (1x per hari, upsert)
 router.post('/api/logbook', internGuard, async (req, res) => {
     try {
         const userId = req.session.userId;
+        if (req.session.role === 'intern' && !(await hasActiveInternPeriod(userId))) {
+            return res.status(403).json({
+                success: false,
+                message: 'Tidak ada periode magang aktif. Anda hanya dapat melihat riwayat logbook sebelumnya.'
+            });
+        }
         const { activities, problems, log_date } = req.body;
         if (!activities || !activities.trim()) {
             return res.json({ success: false, message: 'Kegiatan wajib diisi' });
@@ -783,6 +859,12 @@ router.post('/api/logbook', internGuard, async (req, res) => {
 // DELETE /intern/api/logbook/:id — siswa hapus entry-nya sendiri
 router.delete('/api/logbook/:id', internGuard, async (req, res) => {
     try {
+        if (req.session.role === 'intern' && !(await hasActiveInternPeriod(req.session.userId))) {
+            return res.status(403).json({
+                success: false,
+                message: 'Tidak ada periode magang aktif. Riwayat logbook tidak dapat diubah.'
+            });
+        }
         await pool.query('DELETE FROM logbooks WHERE id=? AND user_id=?',
             [req.params.id, req.session.userId]);
         res.json({ success: true, message: 'Logbook dihapus' });

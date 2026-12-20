@@ -110,7 +110,12 @@
 
         <!-- Card Presensi -->
         <div class="checkin-card">
-            <% if (todayAttendance) { %>
+            <% if (!hasActivePeriod) { %>
+                <div class="checkin-status">🔒</div>
+                <div class="checkin-title">Presensi Ditutup</div>
+                <div class="checkin-sub">Tidak ada periode magang aktif saat ini.<br>Anda masih dapat melihat riwayat presensi sebelumnya.</div>
+                <a href="/attendance" class="btn-checkin done" style="text-decoration:none;display:inline-flex;align-items:center;justify-content:center;gap:6px;">📅 Lihat Riwayat Presensi</a>
+            <% } else if (todayAttendance) { %>
                 <div class="checkin-status"><%= todayAttendance.status==='hadir'?'✅':todayAttendance.status==='terlambat'?'🟡':'❌' %></div>
                 <div class="checkin-title"><%= todayAttendance.status==='hadir'?'Sudah Hadir':todayAttendance.status==='terlambat'?'Terlambat':'Ditolak' %></div>
                 <div class="checkin-sub">Presensi hari ini sudah tercatat</div>
@@ -150,6 +155,11 @@
         <div class="card">
             <div class="card-head">📖 Logbook Hari Ini</div>
             <div class="card-body">
+                <% if (!hasActivePeriod) { %>
+                    <div style="padding:14px 16px;border-radius:12px;background:rgba(100,116,139,.1);border:1px solid var(--border);font-size:13px;color:var(--muted);">
+                        🔒 Pengisian logbook sudah ditutup karena tidak ada periode magang aktif. Anda masih dapat melihat riwayat logbook yang lalu di bawah ini.
+                    </div>
+                <% } else { %>
                 <div id="lbResult" class="result-card"></div>
                 <form id="logbookForm">
                     <div class="form-group">
@@ -165,12 +175,19 @@
                     </button>
                     <% if (todayLog) { %><span style="font-size:12px;color:var(--muted);margin-left:10px;">Sudah tersimpan — submit lagi untuk mengubah</span><% } %>
                 </form>
+                <% } %>
             </div>
         </div>
 
-        <!-- Riwayat Logbook Bulan Ini -->
+        <!-- Riwayat Logbook Bulan Dipilih -->
         <div class="card">
-            <div class="card-head">📅 Riwayat Logbook Bulan <%= new Date(month+'-02T00:00:00').toLocaleDateString('id-ID',{month:'long',year:'numeric'}) %></div>
+            <div class="card-head" style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;">
+                <span>📅 Riwayat Logbook Bulan <%= new Date(month+'-02T00:00:00').toLocaleDateString('id-ID',{month:'long',year:'numeric'}) %></span>
+                <form method="GET" action="/intern" style="display:flex;gap:6px;align-items:center;">
+                    <input type="month" name="month" value="<%= month %>" class="form-control" style="padding:5px 10px;font-size:12px;color-scheme:dark;">
+                    <button type="submit" class="btn-primary" style="padding:6px 12px;font-size:12px;">Lihat</button>
+                </form>
+            </div>
             <table>
                 <thead><tr><th style="width:120px;">Tanggal</th><th>Kegiatan</th><th style="width:220px;">Kendala/Catatan</th><th style="width:70px;"></th></tr></thead>
                 <tbody>
@@ -183,7 +200,7 @@
                     </td>
                     <td><%= l.activities %></td>
                     <td style="color:var(--muted);font-size:12px;"><%= l.problems || '—' %></td>
-                    <td><button class="btn-del" onclick="delLog(<%= l.id %>, this)">Hapus</button></td>
+                    <td><% if (hasActivePeriod) { %><button class="btn-del" onclick="delLog(<%= l.id %>, this)">Hapus</button><% } else { %><span style="font-size:11px;color:var(--muted);">Arsip</span><% } %></td>
                 </tr>
                 <% }) }else{ %>
                 <tr><td colspan="4" style="text-align:center;color:var(--muted);padding:40px;">Belum ada logbook bulan ini</td></tr>
@@ -206,7 +223,7 @@ updateClock(); setInterval(updateClock, 1000);
 
 let userLat = null, userLng = null, userAcc = null;
 
-<% if (!todayAttendance) { %>
+<% if (hasActivePeriod && !todayAttendance) { %>
 navigator.geolocation && navigator.geolocation.getCurrentPosition(
     pos => {
         userLat = pos.coords.latitude;
