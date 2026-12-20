@@ -75,6 +75,7 @@
                         </td>
                         <td style="white-space:nowrap;">
                             <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
+                                <a href="/interns/detail/<%= it.id %>" class="btn" style="padding:6px 10px;font-size:12px;background:rgba(148,163,184,.14);color:var(--text);border:1px solid var(--border);">👁️ Detail</a>
                                 <a href="/interns/mentor/logbooks?intern_id=<%= it.id %>" class="btn" style="padding:6px 10px;font-size:12px;background:rgba(59,130,246,.14);color:#60A5FA;border:1px solid rgba(59,130,246,.3);">📋 Logbook</a>
                                 <button type="button" class="btn" onclick="openEvalModal(<%= it.id %>, '<%= String(it.full_name).replace(/'/g, "\\'") %>')"
                                     style="padding:6px 10px;font-size:12px;background:rgba(245,158,11,.14);color:#F59E0B;border:1px solid rgba(245,158,11,.3);">⭐ <%= (it.avg_score !== null && it.avg_score !== undefined) ? 'Edit Nilai' : 'Nilai' %></button>

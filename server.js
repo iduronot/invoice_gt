@@ -740,6 +740,15 @@ SESSION_SECRET=${Math.random().toString(36).substring(2, 15)}
   checkAndAddColumn('interns', 'address',     "TEXT NULL");
   checkAndAddColumn('interns', 'phone',          "VARCHAR(25) NULL");
   checkAndAddColumn('interns', 'mentor_user_id', "INT NULL");
+  // Lepas UNIQUE index pada interns.user_id agar 1 siswa bisa magang lebih dari 1 kali (beda periode/tahun)
+  pool.query("SHOW INDEX FROM interns WHERE Column_name='user_id' AND Non_unique=0").then(([idxRows]) => {
+    if (idxRows && idxRows.length) {
+      const idxName = idxRows[0].Key_name;
+      pool.query(`ALTER TABLE interns DROP INDEX \`${idxName}\`, ADD INDEX idx_interns_user_id (user_id)`)
+        .then(() => console.log(`[DB Migration] Replaced UNIQUE index ${idxName} on interns.user_id with non-unique index`))
+        .catch(() => {});
+    }
+  }).catch(() => {});
   // Kolom validasi logbook oleh pembimbing magang (teknisi)
   checkAndAddColumn('logbooks', 'validation_status', "VARCHAR(20) NOT NULL DEFAULT 'pending'");
   checkAndAddColumn('logbooks', 'validated_by',      "INT NULL");

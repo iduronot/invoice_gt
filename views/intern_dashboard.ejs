@@ -82,6 +82,32 @@
         </div>
         <% } %>
 
+        <% if (typeof allPeriods !== 'undefined' && allPeriods && allPeriods.length > 1) { %>
+        <div style="margin-bottom:18px;padding:14px 18px;border-radius:14px;background:var(--card-bg);border:1px solid var(--border);">
+            <div style="font-weight:700;font-size:13px;margin-bottom:10px;">📅 Riwayat Periode Magang Anda (<%= allPeriods.length %> periode)</div>
+            <div style="display:flex;flex-direction:column;gap:8px;">
+                <% allPeriods.forEach(p => { %>
+                <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;padding:8px 12px;border-radius:10px;background:var(--sub-bg);font-size:12px;">
+                    <div>
+                        <b><%= p.start_date ? new Date(String(p.start_date).slice(0,10)+'T00:00:00').toLocaleDateString('id-ID',{day:'numeric',month:'short',year:'numeric'}) : '-' %></b>
+                        s.d.
+                        <b><%= p.end_date ? new Date(String(p.end_date).slice(0,10)+'T00:00:00').toLocaleDateString('id-ID',{day:'numeric',month:'short',year:'numeric'}) : '-' %></b>
+                        <% if (p.mentor) { %> · Pembimbing: <%= p.mentor %><% } %>
+                        <% if (p.avg_score !== null && p.avg_score !== undefined) { %> · Nilai: <b><%= Number(p.avg_score).toFixed(1) %> (<%= p.predicate %>)</b><% } %>
+                    </div>
+                    <div>
+                        <% if (p.status === 'finished') { %>
+                            <a href="/intern/certificate?intern_id=<%= p.id %>" target="_blank" style="color:#10B981;font-weight:700;text-decoration:none;">📥 Sertifikat</a>
+                        <% } else { %>
+                            <span style="color:#60A5FA;font-weight:600;">Aktif</span>
+                        <% } %>
+                    </div>
+                </div>
+                <% }) %>
+            </div>
+        </div>
+        <% } %>
+
         <!-- Card Presensi -->
         <div class="checkin-card">
             <% if (todayAttendance) { %>

@@ -99,6 +99,7 @@
                     <td><span class="badge badge-<%= it.status %>"><%= it.status === 'active' ? 'Aktif' : 'Selesai' %></span></td>
                     <td style="white-space:nowrap;">
                         <a href="/interns/detail/<%= it.id %>" class="btn-act" title="Lihat detail">👁️</a>
+                        <button class="btn-act" onclick='openPeriodModal(<%- JSON.stringify(it) %>)' title="Tambah periode magang baru (mis. tahun berikutnya)">➕</button>
                         <% if (it.status === 'finished') { %>
                             <a href="/interns/certificate/<%= it.id %>" class="btn-act cert" target="_blank" title="Cetak sertifikat">📜</a>
                         <% } else { %>
@@ -270,6 +271,71 @@ async function delIntern(id, name) {
     const d = await res.json();
     if (d.success) location.href = '/interns?msg=' + encodeURIComponent(d.message);
     else alert('❌ ' + d.message);
+}
+</script>
+<!-- Modal Tambah Periode Magang Baru (siswa yang sama) -->
+<div id="periodModal" class="modal-overlay" onclick="if(event.target===this)this.style.display='none'" style="display:none;">
+    <div class="modal-card">
+        <div class="modal-header">
+            <h3 style="margin:0;">➕ Tambah Periode Magang Baru</h3>
+            <button onclick="document.getElementById('periodModal').style.display='none'" class="close-btn">&times;</button>
+        </div>
+        <p style="font-size:12px;color:var(--muted);margin:0 0 14px;">Buat periode magang baru (misalnya tahun 2026) menggunakan akun siswa yang sama tanpa menghapus riwayat sebelumnya.</p>
+        <form onsubmit="submitNewPeriod(event)">
+            <input type="hidden" id="npSourceId">
+            <div class="form-group"><label>Siswa</label><input class="form-control" id="npName" readonly style="opacity:.8;"></div>
+            <div class="form-row">
+                <div class="form-group"><label>Sekolah / Kampus</label><input class="form-control" id="npSchool"></div>
+                <div class="form-group"><label>Jurusan</label><input class="form-control" id="npMajor"></div>
+            </div>
+            <div class="form-row">
+                <div class="form-group"><label>Tanggal Mulai</label><input class="form-control" id="npStart" type="date" required></div>
+                <div class="form-group"><label>Tanggal Selesai</label><input class="form-control" id="npEnd" type="date"></div>
+            </div>
+            <div class="form-group"><label>Pembimbing (Teknisi)</label>
+                <select class="form-control" id="npMentorUserId">
+                    <option value="">-- Pilih Teknisi Pembimbing --</option>
+                    <% (typeof technicians !== 'undefined' ? technicians : []).forEach(tech => { %>
+                        <option value="<%= tech.id %>"><%= tech.name || tech.username %> (@<%= tech.username %>)</option>
+                    <% }) %>
+                </select>
+            </div>
+            <div style="display:flex;gap:10px;justify-content:flex-end;margin-top:16px;">
+                <button type="button" onclick="document.getElementById('periodModal').style.display='none'" class="btn" style="background:transparent;border:1px solid var(--border);color:var(--text);">Batal</button>
+                <button type="submit" class="btn btn-primary">💾 Buat Periode Baru</button>
+            </div>
+        </form>
+    </div>
+</div>
+
+<script>
+function openPeriodModal(it) {
+    document.getElementById('npSourceId').value = it.id;
+    document.getElementById('npName').value = `${it.full_name} (@${it.username})`;
+    document.getElementById('npSchool').value = it.school || '';
+    document.getElementById('npMajor').value = it.major || '';
+    document.getElementById('npStart').value = '';
+    document.getElementById('npEnd').value = '';
+    document.getElementById('npMentorUserId').value = it.mentor_user_id || '';
+    document.getElementById('periodModal').style.display = 'flex';
+}
+async function submitNewPeriod(e) {
+    e.preventDefault();
+    const res = await fetch('/interns/api/period', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+            source_intern_id: document.getElementById('npSourceId').value,
+            school: document.getElementById('npSchool').value.trim(),
+            major: document.getElementById('npMajor').value.trim(),
+            start_date: document.getElementById('npStart').value || null,
+            end_date: document.getElementById('npEnd').value || null,
+            mentor_user_id: document.getElementById('npMentorUserId').value || null
+        })
+    });
+    const d = await res.json();
+    alert(d.message || (d.success ? 'Periode baru ditambahkan' : 'Gagal'));
+    if (d.success) location.reload();
 }
 </script>
 </body>

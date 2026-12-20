@@ -35,7 +35,7 @@
 
         <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:18px;flex-wrap:wrap;gap:10px;">
             <h1 class="page-title" style="margin:0;">👤 <%= intern.full_name %></h1>
-            <a href="/interns" class="btn-back">← Kembali ke Daftar Siswa</a>
+            <a href="<%= typeof backUrl !== 'undefined' ? backUrl : '/interns' %>" class="btn-back">← Kembali ke Daftar Siswa</a>
         </div>
 
         <!-- Profil & Data Diri -->
@@ -76,6 +76,36 @@
             <div class="stat-chip"><div class="n"><%= att.terlambat || 0 %></div><div class="t">Terlambat</div></div>
             <div class="stat-chip"><div class="n"><%= log_count %></div><div class="t">Logbook Diisi</div></div>
         </div>
+
+        <!-- Riwayat Periode Magang -->
+        <% if (typeof periods !== 'undefined' && periods && periods.length > 0) { %>
+        <div class="card">
+            <div class="card-head">📅 Riwayat Periode Magang <span style="float:right;font-size:12px;color:var(--muted);font-weight:400;"><%= periods.length %> periode</span></div>
+            <table>
+                <thead><tr><th>Periode</th><th>Pembimbing</th><th>Nilai</th><th>Status</th><th></th></tr></thead>
+                <tbody>
+                <% periods.forEach(p => { %>
+                <tr style="<%= Number(p.id) === Number(intern.id) ? 'background:rgba(59,130,246,.06);' : '' %>">
+                    <td style="font-weight:600;">
+                        <%= p.start_date ? new Date(String(p.start_date).slice(0,10)+'T00:00:00').toLocaleDateString('id-ID',{day:'2-digit',month:'short',year:'numeric'}) : '?' %>
+                        s.d.
+                        <%= p.end_date ? new Date(String(p.end_date).slice(0,10)+'T00:00:00').toLocaleDateString('id-ID',{day:'2-digit',month:'short',year:'numeric'}) : '?' %>
+                        <% if (Number(p.id) === Number(intern.id)) { %><span style="font-size:10px;color:#60A5FA;margin-left:6px;">(dilihat)</span><% } %>
+                    </td>
+                    <td><%= p.mentor || '—' %></td>
+                    <td><%= (p.avg_score !== null && p.avg_score !== undefined) ? `${Number(p.avg_score).toFixed(1)} (${p.predicate || '-'})` : '—' %></td>
+                    <td><span class="badge badge-<%= p.status %>"><%= p.status === 'active' ? 'Aktif' : 'Selesai' %></span></td>
+                    <td style="white-space:nowrap;">
+                        <% if (p.status === 'finished') { %>
+                            <a href="/interns/certificate/<%= p.id %>" target="_blank" class="btn-view">📜 Sertifikat</a>
+                        <% } %>
+                    </td>
+                </tr>
+                <% }) %>
+                </tbody>
+            </table>
+        </div>
+        <% } %>
 
         <!-- Dokumen -->
         <div class="card">

@@ -219,28 +219,70 @@ router.put('/api/:id', adminGuard, async (req, res) => {
     } catch (e) { res.status(500).json({ success: false, message: e.message }); }
 });
 
-// DELETE /interns/api/:id — hapus siswa magang + akunnya + datanya
+// POST /interns/api/period — tambah periode magang baru untuk siswa yang sudah terdaftar (mis. 2025 -> 2026)
+router.post('/api/period', adminGuard, async (req, res) => {
+    try {
+        const { source_intern_id, school, major, start_date, end_date, mentor_user_id } = req.body;
+        if (!source_intern_id) return res.status(400).json({ success: false, message: 'Data siswa asal wajib dipilih' });
+        const [[src]] = await pool.query('SELECT * FROM interns WHERE id = ?', [source_intern_id]);
+        if (!src) return res.status(404).json({ success: false, message: 'Data siswa tidak ditemukan' });
+
+        const resolved = await resolveMentor(mentor_user_id ? parseInt(mentor_user_id, 10) : null, null);
+        await pool.query(
+            `INSERT INTO interns
+             (user_id, full_name, school, major, birth_place, birth_date, address, phone, photo, start_date, end_date, mentor, mentor_user_id, status)
+             VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?, 'active')`,
+            [
+                src.user_id, src.full_name,
+                school !== undefined ? (school || null) : src.school,
+                major !== undefined ? (major || null) : src.major,
+                src.birth_place, src.birth_date, src.address, src.phone, src.photo,
+                start_date || null, end_date || null,
+                resolved.mentor, resolved.mentor_user_id
+            ]
+        );
+        res.json({ success: true, message: `Periode magang baru untuk ${src.full_name} berhasil ditambahkan` });
+    } catch (e) {
+        res.status(500).json({ success: false, message: e.message });
+    }
+});
+
+// DELETE /interns/api/:id — hapus 1 periode magang (hapus akun & riwayat hanya jika itu periode terakhir)
 router.delete('/api/:id', adminGuard, async (req, res) => {
     try {
         const [[intern]] = await pool.query('SELECT user_id FROM interns WHERE id=?', [req.params.id]);
         if (!intern) return res.json({ success: false, message: 'Data tidak ditemukan' });
-        await pool.query('DELETE FROM logbooks WHERE user_id=?', [intern.user_id]);
-        await pool.query('DELETE FROM attendances WHERE user_id=?', [intern.user_id]);
+
+        const [[{ cnt }]] = await pool.query('SELECT COUNT(*) AS cnt FROM interns WHERE user_id=?', [intern.user_id]);
+        await pool.query('DELETE FROM intern_evaluations WHERE intern_id=?', [req.params.id]);
         await pool.query('DELETE FROM interns WHERE id=?', [req.params.id]);
-        await pool.query('DELETE FROM users WHERE id=?', [intern.user_id]);
-        res.json({ success: true, message: 'Siswa magang dihapus' });
+
+        if (cnt <= 1) {
+            await pool.query('DELETE FROM logbooks WHERE user_id=?', [intern.user_id]);
+            await pool.query('DELETE FROM attendances WHERE user_id=?', [intern.user_id]);
+            await pool.query('DELETE FROM users WHERE id=?', [intern.user_id]);
+            return res.json({ success: true, message: 'Siswa magang dan akunnya dihapus' });
+        }
+        res.json({ success: true, message: 'Periode magang dihapus (akun & periode lainnya tetap tersimpan)' });
     } catch (e) { res.status(500).json({ success: false, message: e.message }); }
 });
 
-// ═════════════ ADMIN: DETAIL SISWA (profil + dokumen yang diisi siswa) ═════════════
+// ═════════════ ADMIN & PEMBIMBING: DETAIL SISWA (profil + dokumen yang diisi siswa) ═════════════
 
-// GET /interns/detail/:id — halaman detail lengkap
-router.get('/detail/:id', adminGuard, async (req, res) => {
+// GET /interns/detail/:id — halaman detail lengkap (admin & pembimbing terkait)
+router.get('/detail/:id', mentorOrAdminGuard, async (req, res) => {
     try {
         const [[intern]] = await pool.query(
-            `SELECT i.*, u.username, u.email FROM interns i
-             JOIN users u ON u.id = i.user_id WHERE i.id=?`, [req.params.id]);
-        if (!intern) return res.redirect('/interns?err=Siswa magang tidak ditemukan');
+            `SELECT i.*, u.username, u.email,
+                    COALESCE(NULLIF(TRIM(m.name),''), m.username, i.mentor) AS mentor
+             FROM interns i
+             JOIN users u ON u.id = i.user_id
+             LEFT JOIN users m ON m.id = i.mentor_user_id
+             WHERE i.id=?`, [req.params.id]);
+        if (!intern) return res.redirect(req.session.role === 'admin' ? '/interns?err=Siswa magang tidak ditemukan' : '/interns/mentor');
+        if (req.session.role !== 'admin' && Number(intern.mentor_user_id) !== Number(req.session.userId)) {
+            return res.status(403).send('Akses ditolak: Anda bukan pembimbing siswa ini');
+        }
 
         const [[att]] = await pool.query(
             `SELECT COUNT(*) as total, SUM(status='hadir') as hadir, SUM(status='terlambat') as terlambat
@@ -249,11 +291,21 @@ router.get('/detail/:id', adminGuard, async (req, res) => {
             'SELECT COUNT(*) as log_count FROM logbooks WHERE user_id=?', [intern.user_id]);
         const [docs] = await pool.query(
             'SELECT * FROM intern_documents WHERE intern_id=? ORDER BY created_at DESC', [intern.id]);
+        const [periods] = await pool.query(
+            `SELECT i.id, i.start_date, i.end_date, i.status, i.mentor,
+                    e.avg_score, e.predicate
+             FROM interns i
+             LEFT JOIN intern_evaluations e ON e.intern_id = i.id
+             WHERE i.user_id = ?
+             ORDER BY COALESCE(i.start_date, i.created_at) DESC, i.id DESC`,
+            [intern.user_id]
+        );
 
         res.render('intern_detail', {
-            user: req.session, intern, docs,
+            user: req.session, intern, docs, periods,
             att: att || {}, log_count: log_count || 0,
-            currentPage: 'interns'
+            backUrl: req.session.role === 'technician' ? '/interns/mentor' : '/interns',
+            currentPage: req.session.role === 'technician' ? 'intern_mentor' : 'interns'
         });
     } catch (e) { res.status(500).send('Error: ' + e.message); }
 });
@@ -570,17 +622,31 @@ async function renderCertificate(req, res, intern) {
     });
 }
 
-// GET /intern/certificate — download sertifikat oleh siswa sendiri (hanya setelah finished)
+// GET /intern/certificate — download sertifikat oleh siswa sendiri (opsional ?intern_id= untuk riwayat periode lain)
 router.get('/certificate', internGuard, async (req, res) => {
     try {
-        const [[intern]] = await pool.query(
-            `SELECT i.*, u.username,
-                    COALESCE(NULLIF(TRIM(m.name),''), m.username, i.mentor) AS mentor
-             FROM interns i
-             JOIN users u ON u.id=i.user_id
-             LEFT JOIN users m ON m.id=i.mentor_user_id
-             WHERE i.user_id=?`,
-            [req.session.userId]);
+        const reqInternId = req.query.intern_id ? parseInt(req.query.intern_id, 10) : null;
+        let query, params;
+        if (reqInternId) {
+            query = `SELECT i.*, u.username,
+                            COALESCE(NULLIF(TRIM(m.name),''), m.username, i.mentor) AS mentor
+                     FROM interns i
+                     JOIN users u ON u.id=i.user_id
+                     LEFT JOIN users m ON m.id=i.mentor_user_id
+                     WHERE i.id=? AND i.user_id=?`;
+            params = [reqInternId, req.session.userId];
+        } else {
+            query = `SELECT i.*, u.username,
+                            COALESCE(NULLIF(TRIM(m.name),''), m.username, i.mentor) AS mentor
+                     FROM interns i
+                     JOIN users u ON u.id=i.user_id
+                     LEFT JOIN users m ON m.id=i.mentor_user_id
+                     WHERE i.user_id=?
+                     ORDER BY (i.status='finished') DESC, COALESCE(i.start_date, i.created_at) DESC, i.id DESC
+                     LIMIT 1`;
+            params = [req.session.userId];
+        }
+        const [[intern]] = await pool.query(query, params);
         if (!intern) return res.status(404).send('Data magang tidak ditemukan');
         return renderCertificate(req, res, intern);
     } catch (e) { res.status(500).send('Error: ' + e.message); }
@@ -640,8 +706,15 @@ async function internDashboard(req, res) {
     try {
         const userId = req.session.userId;
 
-        const [[intern]] = await pool.query(
-            'SELECT * FROM interns WHERE user_id=?', [userId]);
+        const [allPeriods] = await pool.query(
+            `SELECT i.*, e.avg_score, e.predicate
+             FROM interns i
+             LEFT JOIN intern_evaluations e ON e.intern_id = i.id
+             WHERE i.user_id = ?
+             ORDER BY (i.status='active') DESC, COALESCE(i.start_date, i.created_at) DESC, i.id DESC`,
+            [userId]
+        );
+        const intern = allPeriods[0] || null;
 
         // Cek presensi hari ini
         const wibNow = new Date(Date.now() + 7*3600e3);
@@ -678,6 +751,7 @@ async function internDashboard(req, res) {
 
         res.render('intern_dashboard', {
             user: req.session, intern: intern || {},
+            allPeriods,
             evaluation: evaluation || null,
             today, month, todayAttendance, todayLog, logs,
             attStats: attStats || {}, logTotal: logTotal || 0,
