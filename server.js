@@ -429,6 +429,7 @@ SESSION_SECRET=${Math.random().toString(36).substring(2, 15)}
   pool.query("INSERT IGNORE INTO settings (setting_key, setting_value) VALUES ('attendance_late_time','08:30')").catch(()=>{});
   // Google SSO — isi Client ID/Secret di Pengaturan untuk mengaktifkan
   pool.query("INSERT IGNORE INTO settings (setting_key, setting_value) VALUES ('google_login_enabled','0')").catch(()=>{});
+  pool.query("INSERT IGNORE INTO settings (setting_key, setting_value) VALUES ('password_login_enabled','1')").catch(()=>{});
   pool.query("INSERT IGNORE INTO settings (setting_key, setting_value) VALUES ('google_client_id','')").catch(()=>{});
   pool.query("INSERT IGNORE INTO settings (setting_key, setting_value) VALUES ('google_client_secret','')").catch(()=>{});
   // Sertifikat magang — nama & jabatan penandatangan
@@ -1455,10 +1456,23 @@ SESSION_SECRET=${Math.random().toString(36).substring(2, 15)}
 
   app.get('/login', (req, res) => {
     if (req.session.userId) return res.redirect('/');
-    res.render('login', { error: req.query.err || null, googleEnabled: isGoogleLoginEnabled(res.locals.settings) });
+    res.render('login', {
+      error: req.query.err || null,
+      googleEnabled: isGoogleLoginEnabled(res.locals.settings),
+      passwordLoginEnabled: isPasswordLoginEnabled(res.locals.settings)
+    });
   });
 
   app.post('/login', async (req, res) => {
+    const googleEnabled = isGoogleLoginEnabled(res.locals.settings);
+    const passwordLoginEnabled = isPasswordLoginEnabled(res.locals.settings);
+    if (!passwordLoginEnabled) {
+      return res.status(403).render('login', {
+        error: 'Login menggunakan username & password sedang dinonaktifkan. Silakan masuk dengan Google.',
+        googleEnabled,
+        passwordLoginEnabled
+      });
+    }
     const { username, password } = req.body;
     try {
       const [rows] = await pool.query('SELECT * FROM users WHERE username = ?', [username]);
@@ -1476,9 +1490,9 @@ SESSION_SECRET=${Math.random().toString(36).substring(2, 15)}
           return res.redirect('/');
         }
       }
-      res.render('login', { error: 'invalid_credentials', googleEnabled: isGoogleLoginEnabled(res.locals.settings) });
+      res.render('login', { error: 'invalid_credentials', googleEnabled, passwordLoginEnabled });
     } catch (err) {
-      res.render('login', { error: 'database_error', googleEnabled: isGoogleLoginEnabled(res.locals.settings) });
+      res.render('login', { error: 'database_error', googleEnabled, passwordLoginEnabled });
     }
   });
 
@@ -1488,17 +1502,30 @@ SESSION_SECRET=${Math.random().toString(36).substring(2, 15)}
       if (req.session.role === 'intern') return res.redirect('/intern');
       return res.redirect('/');
     }
-    res.render('intern_login', { error: req.query.err || null, googleEnabled: isGoogleLoginEnabled(res.locals.settings) });
+    res.render('intern_login', {
+      error: req.query.err || null,
+      googleEnabled: isGoogleLoginEnabled(res.locals.settings),
+      passwordLoginEnabled: isPasswordLoginEnabled(res.locals.settings)
+    });
   });
 
   app.post('/magang/login', async (req, res) => {
+    const googleEnabled = isGoogleLoginEnabled(res.locals.settings);
+    const passwordLoginEnabled = isPasswordLoginEnabled(res.locals.settings);
+    if (!passwordLoginEnabled) {
+      return res.status(403).render('intern_login', {
+        error: 'Login menggunakan username & password sedang dinonaktifkan. Silakan masuk dengan Google.',
+        googleEnabled,
+        passwordLoginEnabled
+      });
+    }
     const { username, password } = req.body;
     try {
       const [rows] = await pool.query('SELECT * FROM users WHERE username = ?', [username]);
       if (rows.length > 0) {
         const user = rows[0];
         if (user.role !== 'intern') {
-          return res.render('intern_login', { error: 'bukan_siswa_magang', googleEnabled: isGoogleLoginEnabled(res.locals.settings) });
+          return res.render('intern_login', { error: 'bukan_siswa_magang', googleEnabled, passwordLoginEnabled });
         }
         const match = await bcrypt.compare(password, user.password);
         if (match) {
@@ -1508,9 +1535,9 @@ SESSION_SECRET=${Math.random().toString(36).substring(2, 15)}
           return res.redirect('/intern');
         }
       }
-      res.render('intern_login', { error: 'invalid_credentials', googleEnabled: isGoogleLoginEnabled(res.locals.settings) });
+      res.render('intern_login', { error: 'invalid_credentials', googleEnabled, passwordLoginEnabled });
     } catch (err) {
-      res.render('intern_login', { error: 'database_error', googleEnabled: isGoogleLoginEnabled(res.locals.settings) });
+      res.render('intern_login', { error: 'database_error', googleEnabled, passwordLoginEnabled });
     }
   });
 
@@ -1518,6 +1545,12 @@ SESSION_SECRET=${Math.random().toString(36).substring(2, 15)}
   function isGoogleLoginEnabled(s) {
     s = s || {};
     return !!(s.google_client_id && s.google_client_secret && s.google_login_enabled === '1');
+  }
+  // Proteksi anti-lockout: login password hanya nonaktif jika Google SSO benar-benar aktif
+  function isPasswordLoginEnabled(s) {
+    s = s || {};
+    if (s.password_login_enabled === '0' && isGoogleLoginEnabled(s)) return false;
+    return true;
   }
 
   app.get('/auth/google', async (req, res) => {

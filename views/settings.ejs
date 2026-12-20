@@ -219,9 +219,19 @@
                     <button class="tog-btn <%=settings.google_login_enabled==='1'?'active':''%>" id="togGoogle" onclick="toggleGoogle()" style="position:relative;width:44px;height:24px;border-radius:12px;border:none;cursor:pointer;background:<%=settings.google_login_enabled==='1'?'#10B981':'#475569'%>;transition:background .2s;">
                         <div class="tog-thumb" style="position:absolute;top:3px;left:3px;width:18px;height:18px;border-radius:50%;background:#fff;transition:transform .2s;transform:<%=settings.google_login_enabled==='1'?'translateX(20px)':'translateX(0)'%>;"></div>
                     </button>
-                    <span style="font-size:13px;font-weight:600;"><%= settings.google_login_enabled==='1' ? '✅ Login Google AKTIF' : '⛔ Login Google NONAKTIF' %></span>
+                    <span id="togGoogleLabel" style="font-size:13px;font-weight:600;"><%= settings.google_login_enabled==='1' ? '✅ Login Google AKTIF' : '⛔ Login Google NONAKTIF' %></span>
                 </div>
-                <button class="btn btn-primary" onclick="saveGoogle()">💾 Simpan Pengaturan Google</button>
+                <div style="display:flex;align-items:center;gap:14px;margin-bottom:8px;">
+                    <% const _pwLoginOn = settings.password_login_enabled !== '0'; %>
+                    <button class="tog-btn <%= _pwLoginOn ? 'active' : '' %>" id="togPwLogin" onclick="togglePwLogin()" style="position:relative;width:44px;height:24px;border-radius:12px;border:none;cursor:pointer;background:<%= _pwLoginOn ? '#10B981' : '#475569' %>;transition:background .2s;">
+                        <div class="tog-thumb" style="position:absolute;top:3px;left:3px;width:18px;height:18px;border-radius:50%;background:#fff;transition:transform .2s;transform:<%= _pwLoginOn ? 'translateX(20px)' : 'translateX(0)' %>;"></div>
+                    </button>
+                    <span id="togPwLoginLabel" style="font-size:13px;font-weight:600;"><%= _pwLoginOn ? '✅ Login Username & Password AKTIF' : '⛔ Login Username & Password NONAKTIF (Hanya Google)' %></span>
+                </div>
+                <p style="font-size:12px;color:var(--muted);margin:0 0 14px;">
+                    ⚠️ Proteksi anti-lockout: Login username &amp; password hanya bisa dinonaktifkan jika <b>Login Google aktif</b> dan Client ID &amp; Secret sudah diisi.
+                </p>
+                <button class="btn btn-primary" onclick="saveGoogle()">💾 Simpan Pengaturan Login</button>
             </div>
 
             <!-- Setting Sertifikat Magang -->
@@ -1069,18 +1079,49 @@ async function save(keys){
     const d=await res.json();showToast(d.message,d.success?'success':'error');
 }
 let googleEnabled = '<%=settings.google_login_enabled%>' === '1';
+let passwordLoginEnabled = '<%=settings.password_login_enabled%>' !== '0';
 function toggleGoogle() {
     googleEnabled = !googleEnabled;
     const btn = document.getElementById('togGoogle');
     btn.style.background = googleEnabled ? '#10B981' : '#475569';
     btn.querySelector('.tog-thumb').style.transform = googleEnabled ? 'translateX(20px)' : 'translateX(0)';
     btn.classList.toggle('active', googleEnabled);
+    const lbl = document.getElementById('togGoogleLabel');
+    if (lbl) lbl.textContent = googleEnabled ? '✅ Login Google AKTIF' : '⛔ Login Google NONAKTIF';
+    if (!googleEnabled && !passwordLoginEnabled) {
+        passwordLoginEnabled = true;
+        _syncPwToggleUI();
+    }
+}
+function _syncPwToggleUI() {
+    const btn = document.getElementById('togPwLogin');
+    if (!btn) return;
+    btn.style.background = passwordLoginEnabled ? '#10B981' : '#475569';
+    btn.querySelector('.tog-thumb').style.transform = passwordLoginEnabled ? 'translateX(20px)' : 'translateX(0)';
+    btn.classList.toggle('active', passwordLoginEnabled);
+    const lbl = document.getElementById('togPwLoginLabel');
+    if (lbl) lbl.textContent = passwordLoginEnabled ? '✅ Login Username & Password AKTIF' : '⛔ Login Username & Password NONAKTIF (Hanya Google)';
+}
+function togglePwLogin() {
+    const cid = document.getElementById('google_client_id').value.trim();
+    const csec = document.getElementById('google_client_secret').value.trim();
+    if (passwordLoginEnabled && (!googleEnabled || !cid || !csec)) {
+        return showToast('Aktifkan & isi Google Client ID/Secret terlebih dahulu sebelum menonaktifkan login password!', 'error');
+    }
+    passwordLoginEnabled = !passwordLoginEnabled;
+    _syncPwToggleUI();
 }
 async function saveGoogle() {
+    const cid = document.getElementById('google_client_id').value.trim();
+    const csec = document.getElementById('google_client_secret').value.trim();
+    if (!passwordLoginEnabled && (!googleEnabled || !cid || !csec)) {
+        return showToast('Tidak bisa menonaktifkan login password tanpa Login Google yang aktif!', 'error');
+    }
     const body = {
-        google_client_id: document.getElementById('google_client_id').value.trim(),
-        google_client_secret: document.getElementById('google_client_secret').value.trim(),
-        google_login_enabled: googleEnabled ? '1' : '0'
+        google_client_id: cid,
+        google_client_secret: csec,
+        google_login_enabled: googleEnabled ? '1' : '0',
+        password_login_enabled: passwordLoginEnabled ? '1' : '0'
     };
     const res = await fetch('/settings/api/save', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(body)});
     const d = await res.json();
