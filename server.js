@@ -2726,17 +2726,24 @@ SESSION_SECRET=${Math.random().toString(36).substring(2, 15)}
     }
   });
 
-  // User Profile - Self Update (name, phone, email, telegram_id)
+  // User Profile - Self Update (name, phone, telegram_id; email hanya bisa diubah admin)
   app.post('/profile/update', requireAuth, async (req, res) => {
     try {
       const name        = String(req.body.name || '').trim() || null;
       const phone       = String(req.body.phone || '').trim() || null;
-      const email       = String(req.body.email || '').trim() || null;
       const telegram_id = String(req.body.telegram_id || '').trim() || null;
-      await pool.query(
-        'UPDATE users SET name=?, phone=?, email=?, telegram_id=? WHERE id=?',
-        [name, phone, email, telegram_id, req.session.userId]
-      );
+      if (req.session.role === 'admin') {
+        const email = String(req.body.email || '').trim() || null;
+        await pool.query(
+          'UPDATE users SET name=?, phone=?, email=?, telegram_id=? WHERE id=?',
+          [name, phone, email, telegram_id, req.session.userId]
+        );
+      } else {
+        await pool.query(
+          'UPDATE users SET name=?, phone=?, telegram_id=? WHERE id=?',
+          [name, phone, telegram_id, req.session.userId]
+        );
+      }
       if (name) {
         await pool.query('UPDATE interns SET mentor=? WHERE mentor_user_id=?', [name, req.session.userId]);
       }

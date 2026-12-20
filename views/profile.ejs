@@ -38,8 +38,9 @@
                     <input type="text" id="pfPhone" class="form-control" value="<%= profile.phone || '' %>" placeholder="628xxxxxxxxx">
                 </div>
                 <div class="form-group">
-                    <label>Email</label>
-                    <input type="email" id="pfEmail" class="form-control" value="<%= profile.email || '' %>" placeholder="email@contoh.com">
+                    <% const _lockEmail = (user && (user.role === 'technician' || user.role === 'intern')); %>
+                    <label>Email <% if (_lockEmail) { %><span style="color:var(--muted);font-size:11px;">(tidak dapat diubah — hubungi admin)</span><% } %></label>
+                    <input type="email" id="pfEmail" class="form-control" value="<%= profile.email || '' %>" placeholder="email@contoh.com" <%= _lockEmail ? 'disabled style="opacity:.65;cursor:not-allowed;"' : '' %>>
                 </div>
                 <div class="form-group">
                     <label>Telegram ID (Opsional)</label>
@@ -64,15 +65,17 @@
 <script>
 document.getElementById('profileForm').addEventListener('submit', async (e) => {
     e.preventDefault();
+    const emailEl = document.getElementById('pfEmail');
+    const payload = {
+        name: document.getElementById('pfName').value.trim(),
+        phone: document.getElementById('pfPhone').value.trim(),
+        telegram_id: document.getElementById('pfTelegram').value.trim()
+    };
+    if (!emailEl.disabled) payload.email = emailEl.value.trim();
     const res = await fetch('/profile/update', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-            name: document.getElementById('pfName').value.trim(),
-            phone: document.getElementById('pfPhone').value.trim(),
-            email: document.getElementById('pfEmail').value.trim(),
-            telegram_id: document.getElementById('pfTelegram').value.trim()
-        })
+        body: JSON.stringify(payload)
     });
     const d = await res.json();
     showToast(d.message, d.success ? 'success' : 'error');
