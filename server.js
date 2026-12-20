@@ -772,6 +772,32 @@ SESSION_SECRET=${Math.random().toString(36).substring(2, 15)}
       updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
     )
   `).catch(console.error);
+  // Tabel log akses & aktivitas user (audit trail)
+  pool.query(`
+    CREATE TABLE IF NOT EXISTS activity_logs (
+      id INT AUTO_INCREMENT PRIMARY KEY,
+      user_id INT NULL,
+      username VARCHAR(100) NULL,
+      role VARCHAR(30) NULL,
+      action VARCHAR(60) NOT NULL,
+      method VARCHAR(10) NULL,
+      path VARCHAR(255) NULL,
+      description TEXT NULL,
+      ip_address VARCHAR(64) NULL,
+      user_agent VARCHAR(255) NULL,
+      status_code INT NULL,
+      created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+      INDEX idx_act_created (created_at),
+      INDEX idx_act_user (user_id),
+      INDEX idx_act_action (action)
+    )
+  `).catch(console.error);
+  const { logActivity, createActivityMiddleware } = require('./helpers/activity-log');
+  app.use(createActivityMiddleware(() => pool));
+
+  const activityLogsRouter = require('./routes/activity_logs');
+  activityLogsRouter.setPool(pool);
+
   // Dokumen magang siswa (KTP, surat pengantar, dsb)
   pool.query(`
     CREATE TABLE IF NOT EXISTS intern_documents (
@@ -1483,6 +1509,7 @@ SESSION_SECRET=${Math.random().toString(36).substring(2, 15)}
           req.session.userId = user.id;
           req.session.role = user.role;
           req.session.username = user.username;
+          logActivity(pool, req, { action: 'LOGIN_SUCCESS', description: 'Login berhasil (password)', userId: user.id, username: user.username, role: user.role, statusCode: 302 });
           
           if (user.role === 'technician') return res.redirect('/tickets');
           if (user.role === 'sales') return res.redirect('/sales');
@@ -1490,6 +1517,7 @@ SESSION_SECRET=${Math.random().toString(36).substring(2, 15)}
           return res.redirect('/');
         }
       }
+      logActivity(pool, req, { action: 'LOGIN_FAILED', description: `Login gagal untuk username "${username || ''}"`, username: username || null, role: null, statusCode: 401 });
       res.render('login', { error: 'invalid_credentials', googleEnabled, passwordLoginEnabled });
     } catch (err) {
       res.render('login', { error: 'database_error', googleEnabled, passwordLoginEnabled });
@@ -1532,9 +1560,11 @@ SESSION_SECRET=${Math.random().toString(36).substring(2, 15)}
           req.session.userId = user.id;
           req.session.role = user.role;
           req.session.username = user.username;
+          logActivity(pool, req, { action: 'LOGIN_SUCCESS', description: 'Login portal magang berhasil (password)', userId: user.id, username: user.username, role: user.role, statusCode: 302 });
           return res.redirect('/intern');
         }
       }
+      logActivity(pool, req, { action: 'LOGIN_FAILED', description: `Login portal magang gagal untuk username "${username || ''}"`, username: username || null, role: null, statusCode: 401 });
       res.render('intern_login', { error: 'invalid_credentials', googleEnabled, passwordLoginEnabled });
     } catch (err) {
       res.render('intern_login', { error: 'database_error', googleEnabled, passwordLoginEnabled });
@@ -1624,6 +1654,7 @@ SESSION_SECRET=${Math.random().toString(36).substring(2, 15)}
       req.session.userId = user.id;
       req.session.role = user.role;
       req.session.username = user.username;
+      logActivity(pool, req, { action: 'LOGIN_SUCCESS', description: `Login Google SSO berhasil (${info.email})`, userId: user.id, username: user.username, role: user.role, statusCode: 302 });
 
       if (user.role === 'technician') return res.redirect('/tickets');
       if (user.role === 'sales') return res.redirect('/sales');
@@ -1635,6 +1666,9 @@ SESSION_SECRET=${Math.random().toString(36).substring(2, 15)}
   });
 
   app.get('/logout', (req, res) => {
+    if (req.session && req.session.userId) {
+      logActivity(pool, req, { action: 'LOGOUT', description: 'Logout dari sistem', statusCode: 302 });
+    }
     req.session.destroy();
     res.redirect('/login');
   });
@@ -1955,6 +1989,7 @@ SESSION_SECRET=${Math.random().toString(36).substring(2, 15)}
   const settingsRouter = require('./routes/settings');
   settingsRouter.setPool(pool);
   app.use('/settings', adminOnly, settingsRouter);
+  app.use('/activity-logs', adminOnly, activityLogsRouter);
 
   // Endpoint publik untuk status WA — tidak butuh auth karena QR hanya valid 20 detik
   app.get('/wa-status', (req, res) => {
